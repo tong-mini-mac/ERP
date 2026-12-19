@@ -14,12 +14,15 @@ SERVE_FRONTEND serves frontend/dist for monolith demo deploys.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
 import os
 import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import date
 from pathlib import Path
@@ -49,6 +52,10 @@ DEMO_OPEN_ACCESS = os.getenv("DEMO_OPEN_ACCESS", "true").lower() in {
     "true",
     "yes",
 }
+# DeepSeek LLM for AI CFO (grounded on live ThaiTrade ERP metrics, with local fallback).
+DEEPSEEK_API_KEY = (os.getenv("DEEPSEEK_API_KEY") or "").strip()
+DEEPSEEK_BASE_URL = (os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").strip().rstrip("/")
+DEEPSEEK_MODEL = (os.getenv("DEEPSEEK_MODEL") or "deepseek-v4-pro").strip()
 # Platform SSO from inz.lol landing (trial) — NOT ATLAS ERP integration.
 ACCEPT_PLATFORM_SSO = os.getenv("ACCEPT_PLATFORM_SSO", "true").lower() in {
     "1",
@@ -2266,9 +2273,99 @@ def _build_cfo_analysis(
     return "\n".join(lines), m
 
 
+def _deepseek_chat_sync(prompt: str, system: str) -> tuple[str, str] | None:
+    """Call DeepSeek OpenAI-compatible Chat API with live ERP context; returns (text, model) or None."""
+    api_key = (os.getenv("DEEPSEEK_API_KEY") or DEEPSEEK_API_KEY or "").strip()
+    if not api_key:
+        return None
+    base = (os.getenv("DEEPSEEK_BASE_URL") or DEEPSEEK_BASE_URL or "https://api.deepseek.com").strip().rstrip("/")
+    if not base.endswith("/v1"):
+        base = f"{base}/v1"
+    url = f"{base}/chat/completions"
+    primary_model = (os.getenv("DEEPSEEK_MODEL") or DEEPSEEK_MODEL or "deepseek-v4-pro").strip()
+    models_to_try = [primary_model]
+    if primary_model.lower() != "deepseek-chat":
+        models_to_try.append("deepseek-chat")
+
+    for model_id in models_to_try:
+        payload: dict[str, Any] = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": 700,
+        }
+        if "v4-pro" in model_id.lower() or "v4-flash" in model_id.lower():
+            payload["thinking"] = {"type": "enabled"}
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            choices = data.get("choices") or []
+            if choices:
+                content = str((choices[0].get("message") or {}).get("content") or "").strip()
+                if content:
+                    return content, model_id
+        except urllib.error.HTTPError as err:
+            # 400/404 may indicate model alias mismatch -> try fallback model; 401/402 -> stop immediately.
+            if err.code in (400, 404) and model_id != models_to_try[-1]:
+                continue
+            return None
+        except Exception:
+            return None
+    return None
+
+
+async def _call_deepseek_cfo(
+    question: str,
+    sales: list[Any],
+    scope: str,
+    role: str,
+    department: str,
+    metrics: dict[str, Any],
+) -> tuple[str, str] | None:
+    use_th = _is_thai_text(question)
+    lang_rule = (
+        "ตอบเป็นภาษาไทยที่กระชับ ชัดเจน เป็นมืออาชีพระดับผู้บริหาร"
+        if use_th
+        else "Respond concisely in clear executive English."
+    )
+    system = (
+        "You are Athena, the AI CFO assistant inside Universal ERP (ThaiTrade Solutions Co., Ltd.). "
+        "Base EVERY number strictly on the live ERP snapshot JSON provided below. Never invent figures. "
+        f"{lang_rule}"
+    )
+    user_prompt = (
+        f"Role: {role} | Department: {department} | Scope: {scope}\n"
+        f"Sales series input: {sales or 'none'}\n"
+        f"Question: {question or 'Executive summary of current ERP health'}\n\n"
+        f"Live ERP Snapshot JSON:\n{json.dumps(metrics, ensure_ascii=False)}"
+    )
+    return await asyncio.to_thread(_deepseek_chat_sync, user_prompt, system)
+
+
 @app.get("/api/cfo/health")
 def cfo_health(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"ok": True, "athena": True, "mode": "live_erp_analytics", "demo": True}
+    has_key = bool((os.getenv("DEEPSEEK_API_KEY") or DEEPSEEK_API_KEY or "").strip())
+    return {
+        "ok": True,
+        "athena": True,
+        "llm_provider": "deepseek",
+        "llm_model": (os.getenv("DEEPSEEK_MODEL") or DEEPSEEK_MODEL).strip(),
+        "llm_configured": has_key,
+        "mode": "deepseek_with_live_fallback" if has_key else "live_erp_analytics",
+        "demo": True,
+    }
 
 
 @app.get("/api/cfo/brief")
@@ -2284,13 +2381,19 @@ async def cfo_brief(
             body = {}
     q = str(body.get("query") or "")
     sales = body.get("sales_history") or []
-    answer, m = _build_cfo_analysis(q, sales, "ALL", "CFO", "Executive")
+    fallback_answer, m = _build_cfo_analysis(q, sales, "ALL", "CFO", "Executive")
+    ds = await _call_deepseek_cfo(q, sales, "ALL", "CFO", "Executive", m)
+    answer = ds[0] if ds else fallback_answer
+    provider = "deepseek" if ds else "live_erp_fallback"
+    model_used = ds[1] if ds else "deterministic"
     return {
         "summary": (
             f"{m['company']}: {m['overdue_count']} overdue invoices ({m['overdue_total']:,.2f} THB), "
             f"{m['low_stock_count']} low-stock SKUs, {m['pending_workflows']} pending approvals."
         ),
         "answer": answer,
+        "provider": provider,
+        "model": model_used,
         "metrics": m,
         "demo": True,
         "scenarios": seed.DEMO_SCENARIOS.get("headline", []),
@@ -2310,9 +2413,15 @@ async def cfo_query(
     scope = body.get("scope") or "ALL"
     role = body.get("role") or "CFO"
     department = body.get("department") or "Finance"
-    answer, metrics = _build_cfo_analysis(str(question), sales, str(scope), str(role), str(department))
+    fallback_answer, metrics = _build_cfo_analysis(str(question), sales, str(scope), str(role), str(department))
+    ds = await _call_deepseek_cfo(str(question), sales, str(scope), str(role), str(department), metrics)
+    answer = ds[0] if ds else fallback_answer
+    provider = "deepseek" if ds else "live_erp_fallback"
+    model_used = ds[1] if ds else "deterministic"
     return {
         "answer": answer,
+        "provider": provider,
+        "model": model_used,
         "metrics": metrics,
         "question": question,
         "scope": scope,
