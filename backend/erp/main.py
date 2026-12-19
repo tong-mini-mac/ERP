@@ -40,9 +40,15 @@ from erp import procurement_flow as proc_flow
 
 JWT_SECRET = os.getenv("JWT_SECRET", "erp-demo-dev-secret-change-me-32chars")
 JWT_ALG = "HS256"
-JWT_TTL_SEC = int(os.getenv("JWT_ACCESS_EXPIRE_MINUTES", "60")) * 60
+JWT_TTL_SEC = int(os.getenv("JWT_ACCESS_EXPIRE_MINUTES", "43200")) * 60
 ENVIRONMENT = os.getenv("ENVIRONMENT", "demo")
 PRODUCT_MODE = os.getenv("PRODUCT_MODE", "erp-demo").strip().lower() or "erp-demo"
+# Public portfolio sandbox: allow direct access without forcing a login wall.
+DEMO_OPEN_ACCESS = os.getenv("DEMO_OPEN_ACCESS", "true").lower() in {
+    "1",
+    "true",
+    "yes",
+}
 # Platform SSO from inz.lol landing (trial) — NOT ATLAS ERP integration.
 ACCEPT_PLATFORM_SSO = os.getenv("ACCEPT_PLATFORM_SSO", "true").lower() in {
     "1",
@@ -157,19 +163,34 @@ def create_token(email: str) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALG)
 
 
+def _default_demo_user() -> dict[str, Any]:
+    user = seed.USERS.get(seed.DEMO_EMAIL)
+    if user:
+        return user
+    return {
+        "email": seed.DEMO_EMAIL,
+        "password": seed.DEMO_PASSWORD,
+        "full_name": "ThaiTrade Demo Owner",
+        "shop_name": "ThaiTrade Solutions",
+        "role": "owner",
+    }
+
+
 def current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        data = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
-    except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=401, detail="Invalid token") from exc
-    email = str(data.get("sub") or "")
-    user = seed.USERS.get(email)
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        try:
+            data = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
+            email = str(data.get("sub") or "")
+            user = seed.USERS.get(email)
+            if user:
+                return user
+        except jwt.PyJWTError:
+            if not DEMO_OPEN_ACCESS:
+                raise HTTPException(status_code=401, detail="Invalid token")
+    if DEMO_OPEN_ACCESS:
+        return _default_demo_user()
+    raise HTTPException(status_code=401, detail="Not authenticated")
 
 
 def public_user(user: dict[str, Any]) -> dict[str, Any]:
@@ -214,6 +235,7 @@ def health() -> dict[str, Any]:
         "company": getattr(seed, "COMPANY", {}).get("legal_name"),
         "repo": "tong-mini-mac/ERP",
         "isolated_from_atlas": True,
+        "open_demo_access": DEMO_OPEN_ACCESS,
         "accept_platform_sso": ACCEPT_PLATFORM_SSO,
         "synth_data_only": True,
         "seed": {
@@ -227,8 +249,8 @@ def health() -> dict[str, Any]:
             "gl_entries": len(getattr(seed, "GL_ENTRIES", [])),
         },
         "note": (
-            "ThaiTrade Solutions synth sandbox; "
-            "single login via inz.lol platform SSO; not linked to ATLAS"
+            "ThaiTrade Solutions open portfolio sandbox; "
+            "no login required; synthetic data only; not linked to ATLAS"
         ),
     }
 
@@ -1865,12 +1887,388 @@ def demo_reset(
     counts = seed.reset_seed()
     ac_docs.reset_runtime()
     proc_flow.reset_flow(seed.VENDORS, seed.SKUS)
+    _reset_enterprise_and_workflow_state()
     return {"ok": True, "reset": True, "counts": counts}
+
+
+# --- Enterprise & Workflow Runtime State --------------------------------------
+
+def _default_enterprise_rules() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "rule-po-100k",
+            "name": "High-Value PO / Tender Approval (> 100,000 THB)",
+            "event_type": "procurement.tender.award",
+            "active": True,
+            "conditions": {"budget_gt": 100000, "currency": "THB"},
+            "actions": ["require_public_board", "require_manager_approval"],
+        },
+        {
+            "id": "rule-petty-10k",
+            "name": "Petty Cash Single-Receipt Cap (<= 10,000 THB)",
+            "event_type": "procurement.petty_cash.purchase",
+            "active": True,
+            "conditions": {"amount_lte": 10000, "float_thb": 50000},
+            "actions": ["scan_receipt_first", "reconcile_month_end"],
+        },
+        {
+            "id": "rule-stock-reorder",
+            "name": "Auto-PR Alert on Low Stock",
+            "event_type": "stock.sku.below_reorder",
+            "active": True,
+            "conditions": {"qty_lte_reorder_point": True},
+            "actions": ["notify_purchasing", "suggest_pr"],
+        },
+        {
+            "id": "rule-ar-overdue",
+            "name": "Overdue Tax Invoice Escalation (> 10 days)",
+            "event_type": "finance.invoice.overdue",
+            "active": True,
+            "conditions": {"days_overdue_gt": 10},
+            "actions": ["flag_cfo_brief", "notify_accounting"],
+        },
+        {
+            "id": "rule-resto-fc",
+            "name": "Restaurant Food-Cost Margin Guard (> 35%)",
+            "event_type": "resto.menu.cost_check",
+            "active": True,
+            "conditions": {"food_cost_pct_gt": 35},
+            "actions": ["alert_store_manager"],
+        },
+    ]
+
+
+def _default_custom_field_defs() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "cf-cost-center",
+            "entity_type": "purchase_requisition",
+            "key": "cost_center",
+            "label": "Cost Center",
+            "field_type": "text",
+            "required": True,
+        },
+        {
+            "id": "cf-project-code",
+            "entity_type": "purchase_requisition",
+            "key": "project_code",
+            "label": "Project Code",
+            "field_type": "text",
+            "required": False,
+        },
+        {
+            "id": "cf-branch-code",
+            "entity_type": "invoice",
+            "key": "branch_code",
+            "label": "Branch Code (HQ / ASK)",
+            "field_type": "select",
+            "options": ["HQ", "ASK"],
+            "required": True,
+        },
+        {
+            "id": "cf-tor-ref",
+            "entity_type": "tender",
+            "key": "tor_reference",
+            "label": "TOR Reference No.",
+            "field_type": "text",
+            "required": True,
+        },
+    ]
+
+
+def _default_audit_events() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "aud-108",
+            "action": "procurement.tender.evaluated",
+            "actor": "procurement_manager@thaitrade.demo",
+            "resource": "tender-hv-001",
+            "detail": "AI TOR-fit + lowest-price evaluation completed (3 bids)",
+            "at": "2026-09-07T09:42:00Z",
+        },
+        {
+            "id": "aud-107",
+            "action": "finance.invoice.posted_gl",
+            "actor": "finance@thaitrade.demo",
+            "resource": "INV-TT-2026-001",
+            "detail": "Auto-posted AR/Revenue + VAT 7% journal entry",
+            "at": "2026-09-07T09:15:00Z",
+        },
+        {
+            "id": "aud-106",
+            "action": "hr.payroll.calculated",
+            "actor": "hr@thaitrade.demo",
+            "resource": "payroll-2026-09",
+            "detail": "Calculated Thai SSO + WHT payroll run for 50 employees",
+            "at": "2026-09-07T08:50:00Z",
+        },
+        {
+            "id": "aud-105",
+            "action": "stock.grn.partial_receive",
+            "actor": "warehouse@thaitrade.demo",
+            "resource": "PO-2026-001",
+            "detail": "Partial GRN logged at HQ Warehouse Silom",
+            "at": "2026-09-06T16:20:00Z",
+        },
+        {
+            "id": "aud-104",
+            "action": "procurement.petty_cash.scanned",
+            "actor": "admin@thaitrade.demo",
+            "resource": "petty-101",
+            "detail": "Receipt scanned in-system; original queued for accounting",
+            "at": "2026-09-06T14:05:00Z",
+        },
+        {
+            "id": "aud-103",
+            "action": "sandbox.session.open",
+            "actor": seed.DEMO_EMAIL,
+            "resource": "erp-demo",
+            "detail": "Open portfolio sandbox initialized (ThaiTrade Solutions)",
+            "at": "2026-09-06T10:00:00Z",
+        },
+    ]
+
+
+def _default_workflow_definitions() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "wf-def-pr",
+            "name": "PR Approval (Band B: 10,001 – 100,000 THB)",
+            "document_type": "purchase_requisition",
+            "active": True,
+            "steps": [
+                {"step": 1, "role": "department_head", "label": "Department Head Review"},
+                {"step": 2, "role": "procurement_manager", "label": "Procurement Manager Approval"},
+            ],
+        },
+        {
+            "id": "wf-def-tender",
+            "name": "High-Value Tender Award (> 100,000 THB)",
+            "document_type": "tender_award",
+            "active": True,
+            "steps": [
+                {"step": 1, "role": "ai_evaluator", "label": "AI TOR-Fit & Lowest Bid Check"},
+                {"step": 2, "role": "procurement_manager", "label": "Procurement Manager Sign-off"},
+                {"step": 3, "role": "cfo", "label": "CFO / Owner Final Award"},
+            ],
+        },
+        {
+            "id": "wf-def-payroll",
+            "name": "Monthly Payroll Release (TH SSO + WHT)",
+            "document_type": "payroll_run",
+            "active": True,
+            "steps": [
+                {"step": 1, "role": "hr_manager", "label": "HR Verification"},
+                {"step": 2, "role": "finance_manager", "label": "Finance & Bank File Release"},
+            ],
+        },
+        {
+            "id": "wf-def-leave",
+            "name": "Employee Leave Approval",
+            "document_type": "leave_request",
+            "active": True,
+            "steps": [
+                {"step": 1, "role": "manager", "label": "Line Manager Approval"},
+                {"step": 2, "role": "hr", "label": "HR Balance Sync"},
+            ],
+        },
+    ]
+
+
+ENTERPRISE_RULES: list[dict[str, Any]] = _default_enterprise_rules()
+CUSTOM_FIELD_DEFS: list[dict[str, Any]] = _default_custom_field_defs()
+CUSTOM_FIELD_VALUES: dict[str, dict[str, Any]] = {}
+AUDIT_EVENTS: list[dict[str, Any]] = _default_audit_events()
+WORKFLOW_DEFINITIONS: list[dict[str, Any]] = _default_workflow_definitions()
+
+
+def _reset_enterprise_and_workflow_state() -> None:
+    ENTERPRISE_RULES[:] = _default_enterprise_rules()
+    CUSTOM_FIELD_DEFS[:] = _default_custom_field_defs()
+    CUSTOM_FIELD_VALUES.clear()
+    AUDIT_EVENTS[:] = _default_audit_events()
+    WORKFLOW_DEFINITIONS[:] = _default_workflow_definitions()
+
+
+def _append_audit(action: str, actor: str, resource: str, detail: str) -> None:
+    AUDIT_EVENTS.insert(
+        0,
+        {
+            "id": f"aud-{uuid.uuid4().hex[:6]}",
+            "action": action,
+            "actor": actor,
+            "resource": resource,
+            "detail": detail,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        },
+    )
+
+
+def _is_thai_text(text: str) -> bool:
+    return any("\u0E00" <= ch <= "\u0E7F" for ch in text)
+
+
+def _compute_live_cfo_metrics() -> dict[str, Any]:
+    invoices = getattr(seed, "INVOICES", [])
+    overdue = [i for i in invoices if i.get("status") == "overdue"]
+    pending_inv = [i for i in invoices if i.get("status") == "pending"]
+    paid_inv = [i for i in invoices if i.get("status") == "paid"]
+
+    overdue_total = round(sum(float(i.get("total", 0)) for i in overdue), 2)
+    pending_total = round(sum(float(i.get("total", 0)) for i in pending_inv), 2)
+    paid_total = round(sum(float(i.get("total", 0)) for i in paid_inv), 2)
+
+    low_stock = seed.STOCK_ALERTS.get("low_stock", [])
+    out_stock = seed.STOCK_ALERTS.get("out_of_stock", [])
+
+    pending_prs = [p for p in seed.PROCUREMENT_PRS if p.get("status") == "pending"]
+    tenders = getattr(proc_flow, "TENDERS", [])
+    petty = getattr(proc_flow, "PETTY_CASH", {})
+    petty_balance = petty.get("balance_thb", petty.get("remaining_thb", 50000))
+    petty_float = petty.get("float_thb", 50000)
+
+    pnl = getattr(seed, "INCOME_STATEMENTS", [])
+    latest_pnl = pnl[-1] if pnl else {}
+
+    hr_dash = getattr(seed, "HR_DASHBOARD", {})
+    payroll_runs = getattr(seed, "PAYROLL_RUNS", [])
+    latest_payroll = payroll_runs[0] if payroll_runs else {}
+
+    wf_items = seed.WORKFLOW_INBOX if isinstance(seed.WORKFLOW_INBOX, list) else []
+    pending_wf = [w for w in wf_items if w.get("status") == "pending"]
+
+    return {
+        "company": getattr(seed, "COMPANY", {}).get("legal_name", "ThaiTrade Solutions Co., Ltd."),
+        "overdue_count": len(overdue),
+        "overdue_total": overdue_total,
+        "overdue_refs": [i.get("number") for i in overdue[:5]],
+        "pending_inv_count": len(pending_inv),
+        "pending_inv_total": pending_total,
+        "paid_inv_count": len(paid_inv),
+        "paid_inv_total": paid_total,
+        "latest_pnl": latest_pnl,
+        "low_stock_count": len(low_stock),
+        "out_stock_count": len(out_stock),
+        "low_stock_skus": [s.get("sku") for s in low_stock[:5]],
+        "pending_pr_count": len(pending_prs),
+        "tender_count": len(tenders),
+        "petty_balance": petty_balance,
+        "petty_float": petty_float,
+        "headcount": hr_dash.get("headcount", len(seed.EMPLOYEES)),
+        "pending_leave": hr_dash.get("pending_leave", 0),
+        "absent_without_leave": hr_dash.get("absent_without_leave", 0),
+        "payroll_net": latest_payroll.get("total_net", hr_dash.get("payroll_total_net", 0)),
+        "payroll_sso": latest_payroll.get("total_sso_employee", hr_dash.get("payroll_total_sso", 0)),
+        "pending_workflows": len(pending_wf),
+    }
+
+
+def _build_cfo_analysis(
+    question: str,
+    sales: list[Any],
+    scope: str,
+    role: str,
+    department: str,
+) -> tuple[str, dict[str, Any]]:
+    m = _compute_live_cfo_metrics()
+    q = (question or "").strip()
+    ql = q.lower()
+    use_th = _is_thai_text(q)
+
+    sales_nums: list[float] = []
+    for item in sales or []:
+        try:
+            sales_nums.append(float(item))
+        except (TypeError, ValueError):
+            pass
+
+    sales_note_th = ""
+    sales_note_en = ""
+    if len(sales_nums) >= 2:
+        first, last = sales_nums[0], sales_nums[-1]
+        pct = ((last - first) / first * 100.0) if first else 0.0
+        avg = sum(sales_nums) / len(sales_nums)
+        sales_note_th = f"\n• แนวโน้มยอดขายที่ป้อน: เฉลี่ย {avg:,.0f} บาท (เปลี่ยนแปลง {pct:+.1f}% จาก {first:,.0f} → {last:,.0f} บาท)"
+        sales_note_en = f"\n• Sales series trend: avg {avg:,.0f} THB ({pct:+.1f}% from {first:,.0f} → {last:,.0f} THB)"
+
+    wants_ar = any(k in ql for k in ["overdue", "invoice", "cash", "ar", "ลูกหนี้", "ค้างชำระ", "ใบแจ้งหนี้", "กระแสเงินสด", "การเงิน", "เงินสด", "กำไร", "ขาดทุน", "รายได้"])
+    wants_stock = any(k in ql for k in ["stock", "sku", "inventory", "reorder", "warehouse", "สต็อก", "คลัง", "สินค้า", "ใกล้หมด"])
+    wants_proc = any(k in ql for k in ["procure", "tender", "petty", "po", "pr", "vendor", "จัดซื้อ", "ประกวดราคา", "เงินสดย่อย", "ผู้ขาย", "tor"])
+    wants_hr = any(k in ql for k in ["hr", "payroll", "salary", "leave", "absent", "พนักงาน", "เงินเดือน", "ลา", "ประกันสังคม", "ขาดงาน"])
+    wants_all = not (wants_ar or wants_stock or wants_proc or wants_hr)
+
+    pnl = m["latest_pnl"]
+    if use_th:
+        lines = [f"สรุปวิเคราะห์สดจากระบบ ERP — {m['company']} [{role} · {department} · {scope}]"]
+        if wants_all or wants_ar:
+            lines.append(
+                f"• การเงิน & ลูกหนี้: ใบแจ้งหนี้ค้างชำระ {m['overdue_count']} รายการ ({', '.join(m['overdue_refs'])}) "
+                f"รวม {m['overdue_total']:,.2f} บาท | รอชำระ {m['pending_inv_count']} รายการ ({m['pending_inv_total']:,.2f} บาท) "
+                f"| รับชำระแล้ว {m['paid_inv_total']:,.2f} บาท"
+            )
+            if pnl:
+                lines.append(
+                    f"• งบกำไรขาดทุนล่าสุด ({pnl.get('period')}): รายได้ {pnl.get('revenue', 0):,.0f} บาท · "
+                    f"ต้นทุน {pnl.get('cogs', 0):,.0f} บาท · ค่าใช้จ่าย {pnl.get('opex', 0):,.0f} บาท · กำไรสุทธิ {pnl.get('net', 0):,.0f} บาท"
+                )
+        if wants_all or wants_stock:
+            lines.append(
+                f"• คลังสินค้า: พบ SKU ใกล้จุดสั่งซื้อ {m['low_stock_count']} รายการ ({', '.join(m['low_stock_skus'])}) "
+                f"และหมดสต็อก {m['out_stock_count']} รายการ — แนะนำเปิด PR เติมสต็อกทันที"
+            )
+        if wants_all or wants_proc:
+            lines.append(
+                f"• จัดซื้อ & เงินสดย่อย: PR รออนุมัติ {m['pending_pr_count']} รายการ · โครงการจัดซื้อ (Tender) {m['tender_count']} รายการ · "
+                f"วงเงินสดย่อยคงเหลือ {m['petty_balance']:,.0f} / {m['petty_float']:,.0f} บาท (สูงสุด 10,000 บาท/บิล)"
+            )
+        if wants_all or wants_hr:
+            lines.append(
+                f"• HR & เงินเดือน: พนักงาน {m['headcount']} คน · รอพิจารณาใบลา {m['pending_leave']} รายการ · "
+                f"ขาดงานไม่มีใบลา {m['absent_without_leave']} เคส · ยอดเงินเดือนสุทธิรอบล่าสุด {m['payroll_net']:,.2f} บาท (ประกันสังคม {m['payroll_sso']:,.2f} บาท)"
+            )
+        lines.append(f"• คิวรออนุมัติ (Workflow Inbox): {m['pending_workflows']} รายการ")
+        if sales_note_th:
+            lines.append(sales_note_th.lstrip("\n"))
+        lines.append("ข้อเสนอแนะเร่งด่วน: 1) ติดตามเก็บเงินใบแจ้งหนี้ค้างชำระ 3 ใบแรก 2) เปิด PR สำหรับ 5 SKU ใกล้หมด 3) ตรวจอนุมัติรายการค้างใน Workflow Inbox")
+        return "\n".join(lines), m
+
+    lines = [f"Live ERP Executive Analysis — {m['company']} [{role} · {department} · {scope}]"]
+    if wants_all or wants_ar:
+        lines.append(
+            f"• Finance & AR: {m['overdue_count']} overdue tax invoices ({', '.join(m['overdue_refs'])}) "
+            f"totaling {m['overdue_total']:,.2f} THB | {m['pending_inv_count']} pending ({m['pending_inv_total']:,.2f} THB) "
+            f"| {m['paid_inv_count']} paid ({m['paid_inv_total']:,.2f} THB)."
+        )
+        if pnl:
+            lines.append(
+                f"• Latest P&L ({pnl.get('period')}): Revenue {pnl.get('revenue', 0):,.0f} · "
+                f"COGS {pnl.get('cogs', 0):,.0f} · OpEx {pnl.get('opex', 0):,.0f} · Net {pnl.get('net', 0):,.0f} THB."
+            )
+    if wants_all or wants_stock:
+        lines.append(
+            f"• Inventory: {m['low_stock_count']} SKUs at/below reorder point ({', '.join(m['low_stock_skus'])}) "
+            f"and {m['out_stock_count']} out of stock — trigger replenishment PRs."
+        )
+    if wants_all or wants_proc:
+        lines.append(
+            f"• Procurement: {m['pending_pr_count']} pending PRs · {m['tender_count']} active tenders (3 budget bands) · "
+            f"Petty cash float {m['petty_balance']:,.0f} / {m['petty_float']:,.0f} THB."
+        )
+    if wants_all or wants_hr:
+        lines.append(
+            f"• HR & Payroll: {m['headcount']} employees · {m['pending_leave']} pending leave · "
+            f"{m['absent_without_leave']} unexcused absence · Latest net payroll {m['payroll_net']:,.2f} THB (SSO {m['payroll_sso']:,.2f} THB)."
+        )
+    lines.append(f"• Pending Workflow Approvals: {m['pending_workflows']} items.")
+    if sales_note_en:
+        lines.append(sales_note_en.lstrip("\n"))
+    lines.append("Recommended actions: 1) Follow up 3 overdue invoices 2) Raise PRs for 5 low-stock SKUs 3) Clear pending approvals in Workflow Inbox.")
+    return "\n".join(lines), m
 
 
 @app.get("/api/cfo/health")
 def cfo_health(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"ok": True, "athena": False, "demo": True}
+    return {"ok": True, "athena": True, "mode": "live_erp_analytics", "demo": True}
 
 
 @app.get("/api/cfo/brief")
@@ -1884,17 +2282,16 @@ async def cfo_brief(
             body = await request.json()
         except Exception:
             body = {}
-    overdue = len([i for i in seed.INVOICES if i.get("status") == "overdue"])
+    q = str(body.get("query") or "")
+    sales = body.get("sales_history") or []
+    answer, m = _build_cfo_analysis(q, sales, "ALL", "CFO", "Executive")
     return {
         "summary": (
-            f"ThaiTrade Demo: {overdue} overdue invoices, "
-            f"{len(seed.STOCK_ALERTS.get('low_stock', []))} SKUs near reorder. "
-            "Synthetic data for portfolio review."
+            f"{m['company']}: {m['overdue_count']} overdue invoices ({m['overdue_total']:,.2f} THB), "
+            f"{m['low_stock_count']} low-stock SKUs, {m['pending_workflows']} pending approvals."
         ),
-        "answer": (
-            "Executive brief (demo): prioritize collections on overdue tax invoices, "
-            "raise PRs for low-stock SKUs, and keep resto food-cost under 35%."
-        ),
+        "answer": answer,
+        "metrics": m,
         "demo": True,
         "scenarios": seed.DEMO_SCENARIOS.get("headline", []),
         "echo": body,
@@ -1913,19 +2310,16 @@ async def cfo_query(
     scope = body.get("scope") or "ALL"
     role = body.get("role") or "CFO"
     department = body.get("department") or "Finance"
+    answer, metrics = _build_cfo_analysis(str(question), sales, str(scope), str(role), str(department))
     return {
-        "answer": (
-            f"Demo CFO answer for [{role} / {department} / scope={scope}]: "
-            f"Based on sales series {sales or 'n/a'}, "
-            f"cash collection and food-cost control are the top levers. "
-            f"Question: {question}"
-        ),
+        "answer": answer,
+        "metrics": metrics,
         "question": question,
         "scope": scope,
         "role": role,
         "department": department,
         "demo": True,
-        "athena": False,
+        "athena": True,
     }
 
 
@@ -1933,73 +2327,232 @@ async def cfo_query(
 def enterprise_sso(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return {
         "enabled": False,
+        "open_demo_access": DEMO_OPEN_ACCESS,
         "demo": True,
         "platform_sso": ACCEPT_PLATFORM_SSO,
         "isolated_from_atlas": True,
         "synth_data_only": True,
-        "note": "Trial sandbox JWT only — not ATLAS SSO",
+        "note": "Open portfolio sandbox — direct access without login; isolated from ATLAS",
     }
 
 
 @app.get("/api/enterprise/rules")
 def enterprise_rules(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return []
+    return ENTERPRISE_RULES
+
+
+@app.post("/api/enterprise/rules")
+async def enterprise_create_rule(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    rule = {
+        "id": f"rule-{uuid.uuid4().hex[:6]}",
+        "name": body.get("name") or "Custom Governance Rule",
+        "event_type": body.get("event_type") or "workflow.approved.purchase_requisition",
+        "active": True,
+        "conditions": body.get("conditions") or {},
+        "actions": body.get("actions") or [],
+    }
+    ENTERPRISE_RULES.insert(0, rule)
+    _append_audit("enterprise.rule.created", user["email"], rule["id"], rule["name"])
+    return rule
 
 
 @app.get("/api/enterprise/custom-fields/definitions")
-def enterprise_cf(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return []
+def enterprise_cf(
+    entity_type: str | None = None,
+    _: dict[str, Any] = Depends(current_user),
+) -> list[dict[str, Any]]:
+    if entity_type:
+        return [d for d in CUSTOM_FIELD_DEFS if d.get("entity_type") == entity_type]
+    return CUSTOM_FIELD_DEFS
+
+
+@app.post("/api/enterprise/custom-fields/definitions")
+async def enterprise_create_cf(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    item = {
+        "id": f"cf-{uuid.uuid4().hex[:6]}",
+        "entity_type": body.get("entity_type") or "purchase_requisition",
+        "key": body.get("key") or f"field_{len(CUSTOM_FIELD_DEFS) + 1}",
+        "label": body.get("label") or body.get("key") or "Custom Field",
+        "field_type": body.get("field_type") or "text",
+        "required": bool(body.get("required", False)),
+    }
+    CUSTOM_FIELD_DEFS.append(item)
+    _append_audit("enterprise.custom_field.created", user["email"], item["id"], item["label"])
+    return item
+
+
+@app.get("/api/enterprise/custom-fields/values/{entity_type}/{entity_id}")
+def enterprise_get_cf_values(
+    entity_type: str, entity_id: str, _: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    key = f"{entity_type}:{entity_id}"
+    return {"entity_type": entity_type, "entity_id": entity_id, "values": CUSTOM_FIELD_VALUES.get(key, {})}
+
+
+@app.put("/api/enterprise/custom-fields/values/{entity_type}/{entity_id}")
+async def enterprise_save_cf_values(
+    entity_type: str,
+    entity_id: str,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    body = await request.json()
+    vals = body.get("values") if isinstance(body, dict) else {}
+    key = f"{entity_type}:{entity_id}"
+    CUSTOM_FIELD_VALUES[key] = vals if isinstance(vals, dict) else {}
+    _append_audit("enterprise.custom_field.saved", user["email"], key, f"Updated {len(CUSTOM_FIELD_VALUES[key])} field(s)")
+    return {"ok": True, "entity_type": entity_type, "entity_id": entity_id, "values": CUSTOM_FIELD_VALUES[key]}
 
 
 @app.get("/api/enterprise/audit/events")
-def enterprise_audit(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return [
-        {
-            "id": "aud-1",
-            "action": "login",
-            "actor": seed.DEMO_EMAIL,
-            "at": "2026-09-06T10:00:00Z",
-        }
-    ]
+def enterprise_audit(
+    limit: int = 30,
+    _: dict[str, Any] = Depends(current_user),
+) -> list[dict[str, Any]]:
+    return AUDIT_EVENTS[: max(1, min(limit, 200))]
+
+
+def _workflow_items() -> list[dict[str, Any]]:
+    if isinstance(seed.WORKFLOW_INBOX, list):
+        return seed.WORKFLOW_INBOX
+    if isinstance(seed.WORKFLOW_INBOX, dict):
+        return seed.WORKFLOW_INBOX.get("items", [])
+    return []
 
 
 @app.get("/api/workflows/inbox")
 def workflows_inbox(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return seed.WORKFLOW_INBOX
+    all_items = _workflow_items()
+    pending = [item for item in all_items if item.get("status") == "pending"]
+    return {"items": pending, "count": len(pending), "total": len(all_items)}
 
 
 @app.get("/api/workflows/definitions")
-def workflows_definitions(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return [{"id": "wf-def-1", "name": "PR Approval", "active": True}]
+def workflows_definitions(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return {"definitions": WORKFLOW_DEFINITIONS, "count": len(WORKFLOW_DEFINITIONS)}
+
+
+@app.patch("/api/workflows/definitions/{def_id}")
+async def workflows_update_definition(
+    def_id: str,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    body = await request.json()
+    for item in WORKFLOW_DEFINITIONS:
+        if item.get("id") == def_id:
+            for field in ("name", "active", "steps", "document_type"):
+                if field in body:
+                    item[field] = body[field]
+            _append_audit("workflow.definition.updated", user["email"], def_id, str(item.get("name")))
+            return item
+    raise HTTPException(status_code=404, detail="Workflow definition not found")
 
 
 @app.get("/api/workflows/requests")
-def workflows_requests(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return seed.WORKFLOW_INBOX["items"]
+def workflows_requests(
+    status: str | None = None,
+    _: dict[str, Any] = Depends(current_user),
+) -> list[dict[str, Any]]:
+    items = _workflow_items()
+    if status:
+        return [i for i in items if str(i.get("status", "")).lower() == status.lower()]
+    return items
+
+
+@app.post("/api/workflows/requests")
+async def workflows_submit_request(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    item = {
+        "id": f"wf-{uuid.uuid4().hex[:6]}",
+        "title": body.get("title") or f"Approval — {body.get('document_type') or 'Request'}",
+        "type": body.get("document_type") or "generic",
+        "status": "pending" if body.get("auto_submit", True) else "draft",
+        "resource_type": body.get("resource_type") or "document",
+        "resource_id": body.get("resource_id") or f"doc-{uuid.uuid4().hex[:4]}",
+        "amount": float(body.get("amount") or 0),
+        "payload": body.get("payload") or {},
+        "submitted_by": user["email"],
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    _workflow_items().insert(0, item)
+    _append_audit("workflow.request.submitted", user["email"], item["id"], item["title"])
+    return item
+
+
+def _decide_workflow(req_id: str, decision: str, comment: str | None, actor: str) -> dict[str, Any]:
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    found: dict[str, Any] | None = None
+    for item in _workflow_items():
+        if item.get("id") == req_id:
+            item["status"] = decision
+            item["decided_at"] = now
+            item["decided_by"] = actor
+            if comment:
+                item["comment"] = comment
+            found = item
+            # Sync linked PR status if applicable
+            if item.get("resource_type") == "pr" and item.get("resource_id"):
+                for pr in seed.PROCUREMENT_PRS:
+                    if pr.get("id") == item["resource_id"]:
+                        pr["status"] = decision
+                        break
+            break
+    _append_audit(
+        f"workflow.request.{decision}",
+        actor,
+        req_id,
+        (found.get("title") if found else req_id) + (f" ({comment})" if comment else ""),
+    )
+    return {"ok": True, "id": req_id, "status": decision, "item": found}
 
 
 @app.post("/api/workflows/requests/{req_id}/approve")
-def workflows_approve(req_id: str, _: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"ok": True, "id": req_id, "status": "approved"}
+async def workflows_approve(
+    req_id: str,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    comment = None
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            comment = body.get("comment")
+    except Exception:
+        pass
+    return _decide_workflow(req_id, "approved", comment, user["email"])
 
 
 @app.post("/api/workflows/requests/{req_id}/reject")
-def workflows_reject(req_id: str, _: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"ok": True, "id": req_id, "status": "rejected"}
+async def workflows_reject(
+    req_id: str,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    comment = None
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            comment = body.get("comment")
+    except Exception:
+        pass
+    return _decide_workflow(req_id, "rejected", comment, user["email"])
 
 
 # --- Catch-all mock for remaining /api routes ---------------------------------
 
 @app.api_route("/api/{full_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def api_fallback(full_path: str, request: Request) -> JSONResponse:
-    # Unauthenticated health-ish paths already covered; require auth for the rest.
     auth = request.headers.get("authorization")
-    if not auth:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    try:
-        current_user(auth)
-    except HTTPException:
-        raise
+    current_user(auth)
     if request.method == "GET":
         return JSONResponse({"items": [], "demo": True, "path": f"/api/{full_path}"})
     body: Any = None

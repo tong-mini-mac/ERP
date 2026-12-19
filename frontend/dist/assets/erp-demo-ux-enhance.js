@@ -134,27 +134,13 @@
 
   function token() {
     try {
-      return localStorage.getItem("erp_access_token") || "";
+      return localStorage.getItem("erp_access_token") || "open-demo-sandbox";
     } catch (e) {
-      return "";
+      return "open-demo-sandbox";
     }
   }
 
   function ensureDemoToken() {
-    if (token()) return token();
-    try {
-      var xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/stock/auth/login", false);
-      xhr.setRequestHeader("Content-Type", "application/json");
-      xhr.send(JSON.stringify({ email: "demo@erp.demo", password: "demo-erp-2026" }));
-      if (xhr.status >= 200 && xhr.status < 300) {
-        var d = JSON.parse(xhr.responseText || "{}");
-        if (d.access_token) {
-          localStorage.setItem("erp_access_token", d.access_token);
-          return d.access_token;
-        }
-      }
-    } catch (e) {}
     return token();
   }
 
@@ -281,6 +267,23 @@
   }
 
   function injectHome() {
+    // Guard: never stay on /login or /register in open portfolio sandbox.
+    var p = (location.pathname || "/").replace(/\/+$/, "") || "/";
+    if (p === "/login" || p === "/register") {
+      try {
+        window.history.replaceState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      } catch (e) {
+        window.location.replace("/");
+      }
+      return;
+    }
+
+    // Hide logout buttons cleanly so reviewers never accidentally sign out.
+    document.querySelectorAll(".logout-btn").forEach(function (btn) {
+      btn.style.display = "none";
+    });
+
     var side = document.querySelector("aside, nav, .sidebar");
     if (!side) return;
     var a = document.getElementById("erp-demo-home-link");
@@ -291,10 +294,23 @@
       a.target = "_top";
       a.rel = "noopener";
       a.style.cssText =
-        "display:block;margin:0.5rem 0.75rem 0.75rem;padding:0.45rem 0.65rem;border-radius:6px;background:#0a0a0a;color:#f4f4f2;text-decoration:none;font-weight:600;font-size:0.9rem;text-align:center";
+        "display:block;margin:0.5rem 0.75rem 0.4rem;padding:0.45rem 0.65rem;border-radius:6px;background:#0a0a0a;color:#f4f4f2;text-decoration:none;font-weight:600;font-size:0.9rem;text-align:center";
       side.insertBefore(a, side.firstChild);
     }
     a.textContent = tPair("หน้าแรก · inz.lol", "Home · inz.lol");
+
+    var badge = document.getElementById("erp-demo-open-badge");
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.id = "erp-demo-open-badge";
+      badge.style.cssText =
+        "margin:0 0.75rem 0.75rem;padding:0.35rem 0.55rem;border:1px solid rgba(10,10,10,.16);background:rgba(10,10,10,.03);color:rgba(10,10,10,.72);font-size:0.74rem;text-align:center;line-height:1.35;border-radius:4px";
+      a.insertAdjacentElement("afterend", badge);
+    }
+    badge.textContent = tPair(
+      "โหมดทดลองใช้ · ไม่ต้องล็อกอิน",
+      "Open Sandbox · No Login"
+    );
   }
 
   function hideJsonPayloadFields() {
@@ -404,6 +420,60 @@
     upgrade("Role", ["CFO", "Owner", "Finance Manager", "Store Manager", "Analyst"]);
     upgrade("Department", ["Finance", "HR", "Warehouse", "Purchasing", "Marketing", "Operations"]);
     upgrade("แผนก", ["Finance", "HR", "Warehouse", "Purchasing", "Marketing", "Operations"]);
+
+    // Add 1-click executive prompt chips so HR/reviewers can test AI CFO immediately.
+    var form = document.querySelector("form.card");
+    var ta = form && form.querySelector("textarea");
+    if (form && ta) {
+      var chips = document.getElementById("erp-cfo-quick-prompts");
+      var lang = getLang();
+      if (chips && chips.getAttribute("data-lang") !== lang) {
+        chips.remove();
+        chips = null;
+      }
+      if (!chips) {
+        chips = document.createElement("div");
+        chips.id = "erp-cfo-quick-prompts";
+        chips.setAttribute("data-lang", lang);
+        chips.style.cssText =
+          "display:flex;flex-wrap:wrap;gap:0.4rem;margin:0.5rem 0 0.75rem";
+        var prompts =
+          lang === "en"
+            ? [
+                "Executive summary of cashflow and overdue invoices",
+                "Which SKUs are low on stock and need PRs?",
+                "Procurement tenders and petty cash status",
+                "HR headcount, absences, and latest payroll",
+              ]
+            : [
+                "สรุปภาพรวมการเงินและใบแจ้งหนี้ค้างชำระ",
+                "สินค้าไหนใกล้หมดสต็อกและต้องเปิด PR?",
+                "สถานะจัดซื้อ 3 ช่วงงบและเงินสดย่อย",
+                "สรุป HR พนักงานขาดงาน และเงินเดือนรอบล่าสุด",
+              ];
+        prompts.forEach(function (text) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.textContent = text;
+          b.style.cssText =
+            "border:1px solid rgba(10,10,10,.18);background:#ffffff;color:#0a0a0a;padding:0.3rem 0.6rem;font-size:0.78rem;cursor:pointer;border-radius:4px;text-align:left";
+          b.addEventListener("click", function () {
+            var setter = Object.getOwnPropertyDescriptor(
+              window.HTMLTextAreaElement.prototype,
+              "value"
+            ).set;
+            if (setter) setter.call(ta, text);
+            else ta.value = text;
+            ta.dispatchEvent(new Event("input", { bubbles: true }));
+            ta.dispatchEvent(new Event("change", { bubbles: true }));
+            var submitBtn = form.querySelector("button[type='submit']");
+            if (submitBtn) submitBtn.click();
+          });
+          chips.appendChild(b);
+        });
+        ta.insertAdjacentElement("afterend", chips);
+      }
+    }
   }
 
   function isDocumentsPage() {
