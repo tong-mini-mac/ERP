@@ -26,8 +26,8 @@ def build_master() -> dict[str, Any]:
         "address": company["address"],
         "phone": company["phone"],
         "isolated_from_production_erp": True,
-        "features": ["marketing", "resto_platform"],
-        "demo_business": "resto",
+        "features": ["marketing"],
+        "demo_business": "trading_retail",
     }
     branches = [
         {

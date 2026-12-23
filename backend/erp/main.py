@@ -1204,6 +1204,7 @@ async def marketing_pre_run(
     product = str(body.get("product_name") or ("product" if is_en else "สินค้า")).strip()
     audience = str(body.get("target_audience") or ("general consumers" if is_en else "ลูกค้าทั่วไป")).strip()
     goal = str(body.get("campaign_goal") or ("brand awareness" if is_en else "สร้างการรับรู้แบรนด์")).strip()
+    market_ctx = str(body.get("market_context") or "").strip()
     try:
         budget_val = float(body.get("budget") or 0)
     except (TypeError, ValueError):
@@ -1211,23 +1212,35 @@ async def marketing_pre_run(
     if is_en:
         summary = (
             f"Pre-campaign plan for {product}: "
-            f"audience={audience}, goal={goal}, budget={budget_val:,.0f} THB."
+            f"audience={audience} · goal={goal} · budget={budget_val:,.0f} THB"
         )
+        if market_ctx:
+            summary += f"\nMarket context: {market_ctx}"
         recommendations = [
             "Lead with social proof on Facebook + LINE OA",
             "Test 3 creatives in week 1 to find the highest-CTR variant",
             "Keep CTA focused on store visit / QR redemption / chat",
         ]
+        if budget_val > 0:
+            recommendations.append(
+                f"Suggested budget split ({budget_val:,.0f} THB): 45% Facebook ({budget_val*0.45:,.0f}) · 35% LINE OA ({budget_val*0.35:,.0f}) · 20% A/B creative test ({budget_val*0.20:,.0f})"
+            )
     else:
         summary = (
             f"แผน Pre-campaign สำหรับ {product}: "
             f"กลุ่มเป้าหมาย={audience} · เป้าหมาย={goal} · งบประมาณ={budget_val:,.0f} บาท"
         )
+        if market_ctx:
+            summary += f"\nบริบทตลาด: {market_ctx}"
         recommendations = [
             "เริ่มด้วยรีวิว/Social Proof บน Facebook และ LINE OA เพื่อสร้างความน่าเชื่อถือ",
             "ทดสอบชิ้นงานโฆษณา (Creative) 3 แบบในสัปดาห์แรกเพื่อคัดตัวที่ CTR สูงสุด",
             "ตั้งปุ่ม CTA ให้ชัดเจน (ทักแชท / คูปอง QR / มาหน้าร้าน) เพื่อวัดผล Conversion",
         ]
+        if budget_val > 0:
+            recommendations.append(
+                f"สัดส่วนงบแนะนำ ({budget_val:,.0f} บาท): Facebook 45% ({budget_val*0.45:,.0f} บาท) · LINE OA 35% ({budget_val*0.35:,.0f} บาท) · ทดสอบ Creative 20% ({budget_val*0.20:,.0f} บาท)"
+            )
     return {
         "ok": True,
         "demo": True,
@@ -1364,31 +1377,90 @@ async def marketing_post_run(
 ) -> dict[str, Any]:
     body = await request.json()
     is_en = (request.headers.get("x-erp-lang") or "th").strip().lower().startswith("en")
-    note = str(body.get("campaign_context") or body.get("note") or body.get("context") or "").strip()
-    if is_en:
-        summary = "Post-campaign review (demo): customer sentiment and recommended follow-up actions."
-        if note:
-            summary += f" Context: {note}"
-        followups = [
-            "Thank responders on LINE OA",
-            "Retarget clickers who did not convert within 7 days",
-            "Share NPS snapshot and feedback with store managers",
-        ]
+    customer_msg = str(body.get("customer_message") or "").strip()
+    campaign_ctx = str(body.get("campaign_context") or body.get("note") or body.get("context") or "").strip()
+    enforce_hitl = bool(body.get("enforce_hitl", True))
+
+    msg_l = customer_msg.lower()
+    neg_keys = ("ช้า", "เสีย", "ผิด", "คืนเงิน", "แย่", "พัง", "ไม่พอใจ", "ร้องเรียน", "ห่วย", "late", "delay", "broken", "wrong", "refund", "bad", "complaint", "poor")
+    pos_keys = ("ดี", "ชอบ", "เร็ว", "ประทับใจ", "ยอดเยี่ยม", "สวย", "ขอบคุณ", "great", "good", "love", "fast", "awesome", "thank")
+    if any(k in msg_l for k in neg_keys):
+        sentiment = "negative"
+    elif any(k in msg_l for k in pos_keys):
+        sentiment = "positive"
     else:
-        summary = "สรุปผลหลังจบแคมเปญ (Post-campaign): ภาพรวมความคิดเห็นลูกค้า (Sentiment) และแผนติดตามผล"
-        if note:
-            summary += f" · บริบท: {note}"
-        followups = [
-            "ส่งข้อความขอบคุณลูกค้าที่ตอบกลับหรือมีส่วนร่วมผ่าน LINE OA",
-            "ทำ Retargeting กลุ่มที่คลิกโฆษณาแต่ยังไม่ปิดการขายภายใน 7 วัน",
-            "แชร์สรุปคะแนน NPS และข้อเสนอแนะลูกค้าให้ผู้จัดการสาขา",
-        ]
+        sentiment = "neutral"
+
+    if is_en:
+        sent_lbl = {"negative": "Negative (needs care)", "positive": "Positive", "neutral": "Neutral"}[sentiment]
+        lines = [f"Post-campaign analysis · Sentiment: {sent_lbl}"]
+        if customer_msg:
+            lines.append(f'Customer message: "{customer_msg}"')
+        if campaign_ctx:
+            lines.append(f"Campaign context: {campaign_ctx}")
+        if sentiment == "negative":
+            followups = [
+                "Apologize promptly via LINE OA / inbox and verify the order or delivery issue",
+                "Offer compensation or expedited replacement within 24 hours",
+                "Log root cause for Operations / CS review before the next campaign wave",
+            ]
+        elif sentiment == "positive":
+            followups = [
+                "Thank the customer on LINE OA and invite a review / referral",
+                "Tag customer for VIP / repeat-buyer retargeting audience",
+                "Highlight this testimonial in next week's creative rotation",
+            ]
+        else:
+            followups = [
+                "Thank responders on LINE OA",
+                "Retarget clickers who did not convert within 7 days",
+                "Share NPS snapshot and feedback with store managers",
+            ]
+        hitl_note = (
+            "HITL enabled: manager review recommended before sending the reply."
+            if enforce_hitl and sentiment == "negative"
+            else ("HITL enabled: ready for quick review before sending." if enforce_hitl else "Auto-send mode (HITL off).")
+        )
+    else:
+        sent_lbl = {"negative": "เชิงลบ (ต้องดูแลเร่งด่วน)", "positive": "เชิงบวก", "neutral": "เป็นกลาง"}[sentiment]
+        lines = [f"สรุปวิเคราะห์ Post-campaign · ความรู้สึก (Sentiment): {sent_lbl}"]
+        if customer_msg:
+            lines.append(f'ข้อความลูกค้า: "{customer_msg}"')
+        if campaign_ctx:
+            lines.append(f"บริบทแคมเปญ: {campaign_ctx}")
+        if sentiment == "negative":
+            followups = [
+                "ติดต่อขออภัยลูกค้าผ่าน LINE OA / อินบ็อกซ์โดยด่วน พร้อมตรวจสอบสาเหตุคำสั่งซื้อ/การจัดส่ง",
+                "เสนอแนวทางชดเชยหรือจัดส่งแก้ไขภายใน 24 ชั่วโมง",
+                "บันทึกสาเหตุส่งทีมปฏิบัติการ/บริการลูกค้าปรับปรุงก่อนยิงแคมเปญรอบถัดไป",
+            ]
+        elif sentiment == "positive":
+            followups = [
+                "ส่งข้อความขอบคุณลูกค้าผ่าน LINE OA พร้อมเชิญชวนรีวิวหรือแนะนำเพื่อน",
+                "ติดแท็กลูกค้าเข้ากลุ่มเป้าหมาย VIP / ซื้อซ้ำสำหรับแคมเปญถัดไป",
+                "นำคำชมไปใช้เป็น Social Proof ในชิ้นงานโฆษณารอบหน้า",
+            ]
+        else:
+            followups = [
+                "ส่งข้อความขอบคุณลูกค้าที่ตอบกลับหรือมีส่วนร่วมผ่าน LINE OA",
+                "ทำ Retargeting กลุ่มที่คลิกโฆษณาแต่ยังไม่ปิดการขายภายใน 7 วัน",
+                "แชร์สรุปคะแนน NPS และข้อเสนอแนะลูกค้าให้ผู้จัดการสาขา",
+            ]
+        hitl_note = (
+            "เปิดโหมด HITL: แนะนำให้ผู้จัดการตรวจสอบข้อความก่อนส่งถึงลูกค้า"
+            if enforce_hitl and sentiment == "negative"
+            else ("เปิดโหมด HITL: พร้อมให้ตรวจสอบก่อนส่งข้อความ" if enforce_hitl else "ปิดโหมด HITL (ส่งอัตโนมัติ)")
+        )
+
     return {
         "ok": True,
         "demo": True,
         "phase": "post",
         "lang": "en" if is_en else "th",
-        "summary": summary,
+        "sentiment": sentiment,
+        "enforce_hitl": enforce_hitl,
+        "hitl_note": hitl_note,
+        "summary": "\n".join(lines),
         "followups": followups,
         "echo": body,
     }
@@ -2083,14 +2155,6 @@ def _default_enterprise_rules() -> list[dict[str, Any]]:
             "active": True,
             "conditions": {"days_overdue_gt": 10},
             "actions": ["flag_cfo_brief", "notify_accounting"],
-        },
-        {
-            "id": "rule-resto-fc",
-            "name": "Restaurant Food-Cost Margin Guard (> 35%)",
-            "event_type": "resto.menu.cost_check",
-            "active": True,
-            "conditions": {"food_cost_pct_gt": 35},
-            "actions": ["alert_store_manager"],
         },
     ]
 

@@ -823,7 +823,7 @@
   function injectHome() {
     // Guard: never stay on /login or /register in open portfolio sandbox.
     var p = (location.pathname || "/").replace(/\/+$/, "") || "/";
-    if (p === "/login" || p === "/register") {
+    if (p === "/login" || p === "/register" || p === "/resto-menu") {
       try {
         window.history.replaceState(null, "", "/");
         window.dispatchEvent(new PopStateEvent("popstate"));
@@ -832,6 +832,11 @@
       }
       return;
     }
+
+    // Hide Restaurant vertical links (/resto-menu) from sidebar & dashboard.
+    document.querySelectorAll('a[href="/resto-menu"], a[href^="/resto-menu/"]').forEach(function (link) {
+      link.style.display = "none";
+    });
 
     // Hide logout buttons cleanly so reviewers never accidentally sign out.
     document.querySelectorAll(".logout-btn").forEach(function (btn) {
@@ -887,17 +892,41 @@
       }
     });
     document.querySelectorAll(".result-panel pre, pre").forEach(function (pre) {
-      if (pre.getAttribute("data-erp-pretty")) return;
+      if (pre.id === "erp-hv-out") return;
       var txt = (pre.textContent || "").trim();
       if (!txt || txt[0] !== "{") return;
       try {
         var obj = JSON.parse(txt);
         var answer = obj.answer || obj.summary || obj.message || obj.reply;
         if (answer) {
-          pre.textContent = String(answer);
+          var parts = [String(answer)];
+          if (Array.isArray(obj.recommendations) && obj.recommendations.length) {
+            parts.push("");
+            parts.push(tPair("คำแนะนำ:", "Recommendations:"));
+            obj.recommendations.forEach(function (item) {
+              parts.push("• " + String(item));
+            });
+          }
+          if (Array.isArray(obj.followups) && obj.followups.length) {
+            parts.push("");
+            parts.push(tPair("แผนติดตามผล:", "Follow-up actions:"));
+            obj.followups.forEach(function (item) {
+              parts.push("• " + String(item));
+            });
+          }
+          if (Array.isArray(obj.alerts) && obj.alerts.length) {
+            parts.push("");
+            obj.alerts.forEach(function (item) {
+              parts.push("• " + String(item));
+            });
+          }
+          if (obj.hitl_note) {
+            parts.push("");
+            parts.push("ℹ " + String(obj.hitl_note));
+          }
+          pre.textContent = parts.join("\n");
           pre.style.whiteSpace = "pre-wrap";
           pre.style.fontFamily = "inherit";
-          pre.setAttribute("data-erp-pretty", "1");
           return;
         }
         var lines = Object.keys(obj)
@@ -911,7 +940,6 @@
           pre.textContent = lines.join("\n");
           pre.style.whiteSpace = "pre-wrap";
           pre.style.fontFamily = "inherit";
-          pre.setAttribute("data-erp-pretty", "1");
         }
       } catch (e) {}
     });
@@ -970,7 +998,7 @@
         labels[i].parentElement.insertBefore(sel, input.nextSibling);
       }
     }
-    upgrade("Scope", ["ALL", "HQ", "BRANCH", "RESTO", "FINANCE"]);
+    upgrade("Scope", ["ALL", "HQ", "BRANCH", "FINANCE"]);
     upgrade("Role", ["CFO", "Owner", "Finance Manager", "Store Manager", "Analyst"]);
     upgrade("Department", ["Finance", "HR", "Warehouse", "Purchasing", "Marketing", "Operations"]);
     upgrade("แผนก", ["Finance", "HR", "Warehouse", "Purchasing", "Marketing", "Operations"]);
@@ -1206,110 +1234,9 @@
   }
 
   function enhanceAddIngredientToDb(rebuild) {
-    rebuild = !!rebuild;
     var existing = document.getElementById("erp-demo-add-ingredient");
-    if (!isRestoMenuPage()) {
-      if (existing) existing.remove();
-      return;
-    }
-    if (existing && !rebuild) return;
-    if (existing && rebuild) existing.remove();
-    var main = document.querySelector("main") || document.querySelector("#root");
-    if (!main) return;
-    var card = document.createElement("div");
-    card.id = "erp-demo-add-ingredient";
-    card.className = "card";
-    card.style.cssText =
-      "margin:1rem 0;padding:1rem;border:1px dashed rgba(10,10,10,.35);border-radius:0;background:rgba(10,10,10,.04)";
-    card.innerHTML =
-      "<h3 style='margin-top:0'>" +
-      tPair("เพิ่มวัตถุดิบเข้าฐานข้อมูล", "Add ingredient to database") +
-      "</h3>" +
-      "<p style='color:rgba(10,10,10,.62);font-size:0.85rem;margin-top:0'>" +
-      tPair(
-        "ต่างจาก “+ เพิ่มบรรทัด” ในสูตรอาหาร — ใช้ปุ่มนี้เมื่อยังไม่มีวัตถุดิบใน dropdown / ฐานข้อมูล",
-        "Not the same as “+ add line” in a recipe. Use this when the ingredient is missing from the dropdown / database."
-      ) +
-      "</p>" +
-      "<label>" +
-      tPair("ชื่อวัตถุดิบ", "Ingredient name") +
-      "</label><input data-ing='name' required placeholder='" +
-      tPair("เช่น ใบกระเพรา", "e.g. Holy basil") +
-      "' />" +
-      "<label>" +
-      tPair("หน่วย", "Unit") +
-      "</label><select data-ing='unit'><option>g</option><option>kg</option><option>ml</option><option>l</option><option>pcs</option></select>" +
-      "<label>" +
-      tPair("Yield % (ใช้ได้จริงหลังเตรียม)", "Yield % (usable after prep)") +
-      "</label><input data-ing='yield_pct' type='number' min='1' max='100' step='0.1' value='100' />" +
-      "<label>" +
-      tPair("ราคาซื้อ / หน่วย (THB)", "Purchase price / unit (THB)") +
-      "</label><input data-ing='purchase_price' type='number' min='0' step='0.01' value='0' />" +
-      "<label>" +
-      tPair("หมายเหตุ", "Notes") +
-      "</label><input data-ing='notes' placeholder='" +
-      tPair("ไม่บังคับ", "Optional") +
-      "' />" +
-      "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-ing-save>" +
-      tPair("+ เพิ่มวัตถุดิบเข้าฐานข้อมูล", "+ Add ingredient to database") +
-      "</button>" +
-      "<span data-ing-status style='margin-left:0.75rem;font-size:0.85rem;color:rgba(10,10,10,.62)'></span></div>";
-
-    var anchor =
-      Array.prototype.find.call(document.querySelectorAll("h3,h2,label,button"), function (el) {
-        var t = (el.textContent || "").trim();
-        return (
-          t.indexOf("Ingredients") >= 0 ||
-          t.indexOf("วัตถุดิบ") >= 0 ||
-          t.indexOf("เพิ่มบรรทัด") >= 0 ||
-          t.indexOf("เมนู") >= 0
-        );
-      }) || main.querySelector(".card") || main;
-    var host = anchor.closest(".card") || anchor.parentElement || main;
-    host.appendChild(card);
-
-    card.querySelector("[data-ing-save]").addEventListener("click", function () {
-      var body = {};
-      card.querySelectorAll("[data-ing]").forEach(function (el) {
-        body[el.getAttribute("data-ing")] = el.value;
-      });
-      var st = card.querySelector("[data-ing-status]");
-      if (!body.name) {
-        st.textContent = tPair("กรุณากรอกชื่อวัตถุดิบ", "Name required");
-        st.style.color = "#b91c1c";
-        return;
-      }
-      st.textContent = tPair("กำลังบันทึกวัตถุดิบ…", "Saving ingredient…");
-      st.style.color = "rgba(10,10,10,.62)";
-      fetch("/api/resto/ingredients", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify(body),
-      })
-        .then(function (r) {
-          return r.json().then(function (d) {
-            return { ok: r.ok, d: d };
-          });
-        })
-        .then(function (res) {
-          if (!res.ok) {
-            st.textContent = res.d.detail || tPair("บันทึกไม่สำเร็จ", "Save failed");
-            st.style.color = "#b91c1c";
-            return;
-          }
-          st.textContent =
-            tPair("เพิ่มเข้าฐานข้อมูลแล้ว: ", "Added to database: ") +
-            (res.d.name || body.name) +
-            " (" +
-            (res.d.id || "") +
-            tPair(") — รีเฟรช/เปิดแท็บวัตถุดิบใหม่เพื่อดูใน dropdown", ") — reload / reopen Ingredients to see it in dropdowns");
-          st.style.color = "#15803d";
-        })
-        .catch(function (err) {
-          st.textContent = String(err);
-          st.style.color = "#b91c1c";
-        });
-    });
+    if (existing) existing.remove();
+    return;
   }
 
   function enhancePresentCampaign(rebuild) {
@@ -1331,6 +1258,16 @@
     if (!tabs) return;
     var host = tabs.parentElement || document.querySelector("main");
     if (!host) return;
+
+    // Update subtitle to reflect Pre / Present / Post marketing without vertical leg mention.
+    var mktSub = host.querySelector("p.hint");
+    if (mktSub) {
+      var mktSubText = tPair(
+        "วางแผน ติดตาม และสรุปผลแคมเปญการตลาด (Pre / Present / Post)",
+        "Plan, monitor, and review marketing campaigns (Pre / Present / Post)"
+      );
+      if (mktSub.textContent !== mktSubText) mktSub.textContent = mktSubText;
+    }
 
     function restoreOtherTabsContent() {
       host.querySelectorAll("[data-erp-hidden-by-present]").forEach(function (el) {

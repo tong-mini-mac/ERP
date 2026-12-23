@@ -58,7 +58,7 @@ def build_marketing() -> dict[str, Any]:
                 {"key": "sku", "label": "Load 50 synthetic SKUs", "done": True},
                 {"key": "warehouse", "label": "HQ + Asok warehouses", "done": True},
                 {"key": "finance", "label": "Invoices + overdue scenarios", "done": True},
-                {"key": "resto", "label": "Resto menus + ingredients", "done": True},
+                {"key": "procurement", "label": "3-tier budget procurement", "done": True},
             ],
         },
     }
