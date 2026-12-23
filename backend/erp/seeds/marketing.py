@@ -29,7 +29,7 @@ def build_marketing() -> dict[str, Any]:
             {
                 "id": f"camp-present-{i + 1:02d}",
                 "name": f"Live campaign #{i + 1:02d}",
-                "status": ["live", "paused", "live"][i % 3],
+                "status": ["live", "live", "paused"][(i + i // len(CHANNELS)) % 3],
                 "channel": ch,
                 "impressions": 1000 + i * 137,
                 "clicks": 40 + i * 3,

@@ -1390,12 +1390,53 @@
             return r.json();
           })
           .then(function (d) {
-            var lines = [d.summary || "Present campaign pulse"];
+            var isEn = getLang() === "en";
+            var lines = [d.summary || tPair("สถานะแคมเปญสด", "Present campaign pulse")];
             (d.alerts || []).forEach(function (a) {
               lines.push("• " + a);
             });
-            (d.live_campaigns || []).slice(0, 5).forEach(function (c) {
-              lines.push("- " + c.name + " | " + c.channel + " | CTR " + c.ctr + " | spend " + c.spend);
+            var list = (d.live_campaigns || []).slice(0, 5);
+            if (list.length) {
+              lines.push("");
+              lines.push(tPair("แคมเปญที่ตรงกับช่องทางที่เลือก:", "Matching campaigns:"));
+            }
+            list.forEach(function (c) {
+              var ctrPct = (Number(c.ctr || 0) * 100).toFixed(2) + "%";
+              var spendFmt = Number(c.spend || 0).toLocaleString("en-US");
+              var stText = isEn
+                ? c.status || "live"
+                : c.status === "paused"
+                  ? "พักชั่วคราว"
+                  : "กำลังรัน";
+              if (isEn) {
+                lines.push(
+                  "- " +
+                    c.name +
+                    " | " +
+                    c.channel +
+                    " | " +
+                    stText +
+                    " | CTR " +
+                    ctrPct +
+                    " | Spend " +
+                    spendFmt +
+                    " THB"
+                );
+              } else {
+                lines.push(
+                  "- " +
+                    c.name +
+                    " | ช่องทาง " +
+                    c.channel +
+                    " | " +
+                    stText +
+                    " | CTR " +
+                    ctrPct +
+                    " | งบใช้ไป " +
+                    spendFmt +
+                    " บาท"
+                );
+              }
             });
             out.textContent = lines.join("\n");
           })
@@ -1463,7 +1504,15 @@
         "<h3 data-present-h3 style='margin-top:0'></h3>" +
         "<p data-present-desc style='color:rgba(10,10,10,.62);font-size:0.85rem'></p>" +
         "<label data-present-lbl-ch></label>" +
-        "<select data-present-channel><option>facebook</option><option>line</option><option>instagram</option><option>tiktok</option></select>" +
+        "<select data-present-channel>" +
+        "<option value='facebook'>facebook</option>" +
+        "<option value='line'>line</option>" +
+        "<option value='instagram'>instagram</option>" +
+        "<option value='tiktok'>tiktok</option>" +
+        "<option value='email'>email</option>" +
+        "<option value='google'>google</option>" +
+        "<option value='all' data-present-opt-all></option>" +
+        "</select>" +
         "<label data-present-lbl-note></label><textarea data-present-note rows='2'></textarea>" +
         "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-present-run></button></div>" +
         "<pre data-present-out style='white-space:pre-wrap;font-family:inherit;margin-top:1rem'></pre>";
@@ -1471,12 +1520,18 @@
     var h3 = panel.querySelector("[data-present-h3]") || panel.querySelector("h3");
     var desc = panel.querySelector("[data-present-desc]");
     var lblCh = panel.querySelector("[data-present-lbl-ch]");
+    var optAll = panel.querySelector("[data-present-opt-all]");
     var lblNote = panel.querySelector("[data-present-lbl-note]");
     var noteTa = panel.querySelector("[data-present-note]");
     var runBtn = panel.querySelector("[data-present-run]");
     if (h3) h3.textContent = tPair("Present-campaign (สถานะแคมเปญสด)", "Present-campaign (live pulse)");
-    if (desc) desc.textContent = tPair("ม็อคติดตามแคมเปญขณะกำลังรัน", "Mock live monitoring while a campaign is running.");
+    if (desc)
+      desc.textContent = tPair(
+        "ติดตามสถานะแคมเปญขณะกำลังรัน (ข้อมูลจำลอง)",
+        "Live monitoring while a campaign is running (demo data)."
+      );
     if (lblCh) lblCh.textContent = tPair("ช่องทาง", "Focus channel");
+    if (optAll) optAll.textContent = tPair("ทุกช่องทาง (All)", "All channels");
     if (lblNote) lblNote.textContent = tPair("หมายเหตุ", "Note");
     if (noteTa) noteTa.placeholder = tPair("สัปดาห์นี้ควรจับตาอะไร?", "What should we watch this week?");
     if (runBtn) runBtn.textContent = tPair("รัน Present pulse", "Run present pulse");

@@ -1200,20 +1200,41 @@ async def marketing_pre_run(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     body = await request.json()
+    is_en = (request.headers.get("x-erp-lang") or "th").strip().lower().startswith("en")
+    product = str(body.get("product_name") or ("product" if is_en else "สินค้า")).strip()
+    audience = str(body.get("target_audience") or ("general consumers" if is_en else "ลูกค้าทั่วไป")).strip()
+    goal = str(body.get("campaign_goal") or ("brand awareness" if is_en else "สร้างการรับรู้แบรนด์")).strip()
+    try:
+        budget_val = float(body.get("budget") or 0)
+    except (TypeError, ValueError):
+        budget_val = 0.0
+    if is_en:
+        summary = (
+            f"Pre-campaign plan for {product}: "
+            f"audience={audience}, goal={goal}, budget={budget_val:,.0f} THB."
+        )
+        recommendations = [
+            "Lead with social proof on Facebook + LINE OA",
+            "Test 3 creatives in week 1 to find the highest-CTR variant",
+            "Keep CTA focused on store visit / QR redemption / chat",
+        ]
+    else:
+        summary = (
+            f"แผน Pre-campaign สำหรับ {product}: "
+            f"กลุ่มเป้าหมาย={audience} · เป้าหมาย={goal} · งบประมาณ={budget_val:,.0f} บาท"
+        )
+        recommendations = [
+            "เริ่มด้วยรีวิว/Social Proof บน Facebook และ LINE OA เพื่อสร้างความน่าเชื่อถือ",
+            "ทดสอบชิ้นงานโฆษณา (Creative) 3 แบบในสัปดาห์แรกเพื่อคัดตัวที่ CTR สูงสุด",
+            "ตั้งปุ่ม CTA ให้ชัดเจน (ทักแชท / คูปอง QR / มาหน้าร้าน) เพื่อวัดผล Conversion",
+        ]
     return {
         "ok": True,
         "demo": True,
         "phase": "pre",
-        "summary": (
-            f"Pre-campaign plan for {body.get('product_name') or 'product'}: "
-            f"audience={body.get('target_audience')}, goal={body.get('campaign_goal')}, "
-            f"budget={body.get('budget') or 0}."
-        ),
-        "recommendations": [
-            "Lead with social proof on Facebook + LINE OA",
-            "Test 3 creatives in week 1",
-            "Keep CTA to store visit / QR",
-        ],
+        "lang": "en" if is_en else "th",
+        "summary": summary,
+        "recommendations": recommendations,
         "echo": body,
     }
 
@@ -1228,17 +1249,106 @@ async def marketing_present_run(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     body = await request.json()
-    live = getattr(seed, "CAMPAIGNS_PRESENT", [])[:5]
+    is_en = (request.headers.get("x-erp-lang") or "th").strip().lower().startswith("en")
+    channel = str(body.get("channel") or "").strip().lower()
+    note = str(body.get("note") or "").strip()
+
+    all_present = list(getattr(seed, "CAMPAIGNS_PRESENT", []))
+    if channel and channel != "all":
+        matched = [c for c in all_present if str(c.get("channel") or "").lower() == channel]
+    else:
+        matched = all_present
+    live = matched[:5]
+
+    total_matched = len(matched)
+    live_count = sum(1 for c in matched if c.get("status") == "live")
+    paused_count = sum(1 for c in matched if c.get("status") != "live")
+    avg_ctr_pct = (
+        round(sum(float(c.get("ctr") or 0) for c in matched) / total_matched * 100, 2)
+        if total_matched
+        else 0.0
+    )
+    total_spend = sum(float(c.get("spend") or 0) for c in matched)
+    ch_display = (
+        ("All channels" if is_en else "ทุกช่องทาง")
+        if (not channel or channel == "all")
+        else channel.upper()
+    )
+
+    if is_en:
+        summary = (
+            f"Live campaign pulse — {ch_display} (last 7 days): "
+            f"{total_matched} campaigns ({live_count} live, {paused_count} paused) · "
+            f"Avg CTR {avg_ctr_pct:.2f}% · Total spend {total_spend:,.0f} THB"
+        )
+        alerts: list[str] = []
+        if note:
+            alerts.append(
+                f"Focus note: \"{note}\" — monitor CTR and spend pacing during this window vs channel avg ({avg_ctr_pct:.2f}%)"
+            )
+        alerts.append(
+            f"{ch_display} budget pacing at 92% — consider pausing creatives below {avg_ctr_pct:.2f}% CTR"
+        )
+        channel_tips_en = {
+            "line": "LINE OA reply SLA is within target — strong conversion window for scheduled broadcasts/ads",
+            "facebook": "Facebook ad frequency is rising — prepare fresh creatives for top ad sets",
+            "instagram": "Instagram Stories/Reels CTR outperforms feed — shift 15% budget to vertical video",
+            "tiktok": "TikTok hook-rate peaks in first 3 seconds — test short product demo clips",
+            "email": "Email open rate steady — segment repeat buyers for follow-up offers",
+            "google": "Google Search branded keywords delivering lowest CPA — protect impression share",
+        }
+        alerts.append(
+            channel_tips_en.get(
+                channel,
+                "Cross-channel pacing is healthy — reallocate spend from low-CTR ads to top performers",
+            )
+        )
+    else:
+        summary = (
+            f"สถานะแคมเปญสดช่องทาง {ch_display} (7 วันล่าสุด): "
+            f"พบ {total_matched} แคมเปญ (กำลังรัน {live_count}, พักชั่วคราว {paused_count}) · "
+            f"CTR เฉลี่ย {avg_ctr_pct:.2f}% · งบใช้ไปรวม {total_spend:,.0f} บาท"
+        )
+        alerts = []
+        if note:
+            alerts.append(
+                f"จุดจับตาตามหมายเหตุ: \"{note}\" — แนะนำติดตาม CTR และ pacing ช่วงเวลาดังกล่าวเทียบกับค่าเฉลี่ยช่องทาง ({avg_ctr_pct:.2f}%)"
+            )
+        alerts.append(
+            f"การใช้งบช่องทาง {ch_display} อยู่ที่ 92% ของแผน — แนะนำพักชิ้นงานที่ CTR ต่ำกว่า {avg_ctr_pct:.2f}%"
+        )
+        channel_tips_th = {
+            "line": "เวลาตอบกลับ LINE OA อยู่ในเกณฑ์ SLA — เหมาะกับการยิง Broadcast/Ads ช่วงเวลาพีค",
+            "facebook": "ความถี่โฆษณา (Frequency) บน Facebook เริ่มสูง — แนะนำเตรียม Creative ชุดใหม่สลับยิง",
+            "instagram": "CTR บน Instagram Stories/Reels สูงกว่าฟีดปกติ — แนะนำโยกงบ 15% ไปวิดีโอแนวตั้ง",
+            "tiktok": "อัตราการหยุดดูบน TikTok สูงสุดใน 3 วินาทีแรก — แนะนำทดสอบคลิปสาธิตสินค้าสั้นๆ",
+            "email": "อัตราเปิดอ่านอีเมลคงที่ — แนะนำแบ่งกลุ่มลูกค้าเก่าเพื่อส่งโปรโมชันซ้ำ",
+            "google": "คีย์เวิร์ดแบรนด์บน Google Search ได้ต้นทุนต่อผลลัพธ์ (CPA) ต่ำสุด — ควรรักษาส่วนแบ่งการแสดงผล",
+        }
+        alerts.append(
+            channel_tips_th.get(
+                channel,
+                "ภาพรวมการใช้งบทุกช่องทางอยู่ในเกณฑ์ดี — แนะนำโยกงบจากชิ้นงาน CTR ต่ำไปยังแคมเปญที่ทำผลงานเด่น",
+            )
+        )
+
     return {
         "ok": True,
         "demo": True,
         "phase": "present",
-        "summary": "Live campaign pulse (mock): CTR and spend for the last 7 days.",
+        "lang": "en" if is_en else "th",
+        "channel": channel or "all",
+        "note": note,
+        "summary": summary,
         "live_campaigns": live,
-        "alerts": [
-            "Budget pacing 92% — consider pause on low-CTR creative",
-            "LINE OA reply SLA within target",
-        ],
+        "stats": {
+            "matched_count": total_matched,
+            "live_count": live_count,
+            "paused_count": paused_count,
+            "avg_ctr_pct": avg_ctr_pct,
+            "total_spend": total_spend,
+        },
+        "alerts": alerts,
         "echo": body,
     }
 
@@ -1253,16 +1363,33 @@ async def marketing_post_run(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     body = await request.json()
+    is_en = (request.headers.get("x-erp-lang") or "th").strip().lower().startswith("en")
+    note = str(body.get("campaign_context") or body.get("note") or body.get("context") or "").strip()
+    if is_en:
+        summary = "Post-campaign review (demo): customer sentiment and recommended follow-up actions."
+        if note:
+            summary += f" Context: {note}"
+        followups = [
+            "Thank responders on LINE OA",
+            "Retarget clickers who did not convert within 7 days",
+            "Share NPS snapshot and feedback with store managers",
+        ]
+    else:
+        summary = "สรุปผลหลังจบแคมเปญ (Post-campaign): ภาพรวมความคิดเห็นลูกค้า (Sentiment) และแผนติดตามผล"
+        if note:
+            summary += f" · บริบท: {note}"
+        followups = [
+            "ส่งข้อความขอบคุณลูกค้าที่ตอบกลับหรือมีส่วนร่วมผ่าน LINE OA",
+            "ทำ Retargeting กลุ่มที่คลิกโฆษณาแต่ยังไม่ปิดการขายภายใน 7 วัน",
+            "แชร์สรุปคะแนน NPS และข้อเสนอแนะลูกค้าให้ผู้จัดการสาขา",
+        ]
     return {
         "ok": True,
         "demo": True,
         "phase": "post",
-        "summary": "Post-campaign review (mock): sentiment and follow-up tasks.",
-        "followups": [
-            "Thank responders on LINE",
-            "Retarget clickers who did not convert",
-            "Share NPS snapshot with store managers",
-        ],
+        "lang": "en" if is_en else "th",
+        "summary": summary,
+        "followups": followups,
         "echo": body,
     }
 
