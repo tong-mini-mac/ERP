@@ -3395,15 +3395,15 @@
     var curLang = getLang();
 
     // Label the basic SPA PR section below so reviewers know it is for quick system testing
-    var basicH1 = main.querySelector("h1");
-    if (basicH1 && !basicH1.closest("#erp-hv-proc")) {
-      var tag = basicH1.querySelector(".erp-pr-test-tag");
+    var basicH2 = main.querySelector("header h2");
+    if (basicH2 && !basicH2.closest("#erp-hv-proc")) {
+      var tag = basicH2.querySelector(".erp-pr-test-tag");
       if (!tag) {
         tag = document.createElement("span");
         tag.className = "erp-pr-test-tag";
         tag.style.cssText =
-          "font-size:0.62em;font-weight:500;color:rgba(10,10,10,.55);margin-left:0.5rem;vertical-align:middle";
-        basicH1.appendChild(tag);
+          "font-size:0.72em;font-weight:500;color:rgba(10,10,10,.55);margin-left:0.5rem;vertical-align:middle";
+        basicH2.appendChild(tag);
       }
       tag.textContent = tPair("(เพื่อทดสอบระบบ)", "(For System Testing)");
     }
