@@ -545,11 +545,36 @@
     "อรุณ": "Arun",
     "มีสุข": "Meesuk",
     "ใจดี": "Jaidee",
-    "รักดี": "Rakdee"
+    "รักดี": "Rakdee",
+    "ซื้อวัสดุสำนักงานด่วน": "Urgent office supplies",
+    "ซื้อวัสดุสิ้นเปลืองด่วน": "Urgent office consumables",
+    "ซื้อแบตเตอรี่สำรอง": "Backup battery purchase",
+    "ซื้อวัสดุด่วน": "Urgent supplies",
+    "ร้านค้าเงินสด": "Cash Vendor",
+    "ร้านเงินสด": "Cash Shop",
+    "สำหรับคลังกลาง (งบสูง)": "for Central Warehouse (High)",
+    "(งบกลาง 10k–100k)": "(Mid 10k–100k)",
+    "(งบสูง)": "(High)",
+    "ครบตาม TOR + ส่งเร็วกว่า": "Meets TOR + faster delivery",
+    "ครบตาม TOR": "Meets TOR",
+    "ขาดเอกสารรับรองคุณภาพ": "Missing quality certificate",
+    "ขาดเอกสารรับรอง": "Missing certification",
+    "หนังสือรับรองหัก ณ ที่จ่าย": "WHT Certificate",
+    "ใบส่งมอบ/ตรวจรับ": "Delivery / GRN",
+    "ใบสั่งซื้อ/สั่งจ้าง": "PO / Work Order",
+    "ใบกำกับภาษี": "Tax Invoice",
+    "ใบเสนอราคา": "Quotation",
+    "เอกสารสำคัญ": "Key Tax Document",
+    "เอกสารอื่น": "Other Document",
+    "ใบเสร็จ": "Receipt",
+    "ใบ PR": "PR",
+    "เสนอผ่านบอร์ดสาธารณะ": "Submitted via public board",
+    "ตรวจรับตาม TOR": "Inspected per TOR"
   };
 
   // 3) Dynamic regex rules for interpolated Thai templates from SPA/API.
   var REGEX_TH_TO_EN = [
+    [/^จัดซื้อ\s*(.+)$/, "Purchase $1"],
     [/^(\s*·\s*.+?)\s+สำเร็จ(\s*)$/, "$1 succeeded$2"],
     [/^(\s*\d+)\s*วัน(\s*)$/, "$1 days$2"],
     [/^บันทึกการเชื่อมต่อ\s+(.+?)\s+แล้ว$/, "Saved connection for $1"],
@@ -2776,13 +2801,18 @@
               return;
             }
             var je = res.d.journal_entry || {};
+            var jeLines = (je.lines || [])
+              .map(function (ln) {
+                var side = Number(ln.debit) ? "Dr " + fmtMoney(ln.debit) : "Cr " + fmtMoney(ln.credit);
+                return "  • " + (ln.account || "") + " " + (ln.name || "") + " — " + side;
+              })
+              .join("\n");
             out.textContent =
-              "OK " +
+              tPair("บันทึกสมุดรายวันสำเร็จ: ", "Journal entry saved: ") +
               (je.id || "") +
               " · " +
               (je.memo || "") +
-              "\n" +
-              JSON.stringify(je.lines || [], null, 2);
+              (jeLines ? "\n" + jeLines : "");
             wrap._finTab = "journal";
             syncFinTabButtons();
             if (typeof wrap._loadFinPanel === "function") wrap._loadFinPanel();
@@ -2884,15 +2914,18 @@
               return;
             }
             var je = res.d.journal_entry || {};
+            var jeLines = (je.lines || [])
+              .map(function (ln) {
+                var side = Number(ln.debit) ? "Dr " + fmtMoney(ln.debit) : "Cr " + fmtMoney(ln.credit);
+                return "  • " + (ln.account || "") + " " + (ln.name || "") + " — " + side;
+              })
+              .join("\n");
             out.textContent =
-              "OK invoice " +
+              tPair("ออกใบแจ้งหนี้และลงบัญชีสำเร็จ: ", "Invoice & journal posted: ") +
               (res.d.invoice && res.d.invoice.number) +
-              " → journal " +
+              " → " +
               (je.id || "") +
-              "\n" +
-              (je.memo || "") +
-              "\n" +
-              JSON.stringify(je.lines || [], null, 2);
+              (jeLines ? "\n" + jeLines : "");
           })
           .catch(function (err) {
             out.textContent = String(err);
@@ -2923,17 +2956,20 @@
               return;
             }
             var je = res.d.journal_payment || {};
+            var jeLines = (je.lines || [])
+              .map(function (ln) {
+                var side = Number(ln.debit) ? "Dr " + fmtMoney(ln.debit) : "Cr " + fmtMoney(ln.credit);
+                return "  • " + (ln.account || "") + " " + (ln.name || "") + " — " + side;
+              })
+              .join("\n");
             out.textContent =
-              "OK paid " +
+              tPair("รับชำระและลงบัญชีสำเร็จ: ", "Payment & journal posted: ") +
               (res.d.invoice && res.d.invoice.number) +
-              " receipt " +
+              " · " +
               ((res.d.receipt && res.d.receipt.number) || "") +
-              " → journal " +
+              " → " +
               (je.id || "") +
-              "\n" +
-              (je.memo || "") +
-              "\n" +
-              JSON.stringify(je.lines || [], null, 2);
+              (jeLines ? "\n" + jeLines : "");
           })
           .catch(function (err) {
             out.textContent = String(err);
@@ -3280,7 +3316,40 @@
               out.textContent = res.d.detail || "Failed";
               return;
             }
-            out.textContent = JSON.stringify(res.d, null, 2);
+            var d = res.d || {};
+            var cur = d.currency || (activeCountrySummary().currency || "THB");
+            out.textContent =
+              tPair("คำนวณเงินเดือนสำเร็จ — รอบ ", "Payroll calculated — Period ") +
+              (d.period || period) +
+              " (" +
+              (d.country || "TH") +
+              " · " +
+              (d.employee_count || 0) +
+              tPair(" คน)", " employees)") +
+              "\n• Gross: " +
+              fmtMoney(d.total_gross) +
+              " " +
+              cur +
+              "\n• " +
+              tPair("ประกันสังคม/กองทุน: -", "Statutory SS: -") +
+              fmtMoney(d.total_sso_employee) +
+              " " +
+              cur +
+              "\n• " +
+              tPair("ภาษีหัก ณ ที่จ่าย: -", "Withholding Tax: -") +
+              fmtMoney(d.total_withholding_tax) +
+              " " +
+              cur +
+              "\n• " +
+              tPair("หักขาด/สาย: -", "Absent/Late: -") +
+              fmtMoney(d.total_attendance_deduction) +
+              " " +
+              cur +
+              "\n• " +
+              tPair("ยอดรับสุทธิ (Net): ", "Total Net Pay: ") +
+              fmtMoney(d.total_net) +
+              " " +
+              cur;
           })
           .catch(function (err) {
             out.textContent = String(err);
@@ -3297,21 +3366,29 @@
   }
 
   var procSelectedBand = "petty";
+  var procPettySubtab = "purchases";
 
   function enhanceProcurementHighValue(rebuild) {
-    if (!isProcurementPage()) return;
-    if (document.getElementById("erp-hv-proc") && !rebuild) return;
+    if (!isProcurementPage()) {
+      var stale = document.getElementById("erp-hv-proc");
+      if (stale) stale.remove();
+      return;
+    }
+    var main = document.querySelector("main");
+    if (!main) return;
+    var curLang = getLang();
     var old = document.getElementById("erp-hv-proc");
+    if (old && main.contains(old) && (!rebuild || old.getAttribute("data-lang") === curLang)) {
+      return;
+    }
     if (old) old.remove();
 
-    var host =
-      document.querySelector("main") ||
-      document.querySelector("#root") ||
-      document.body;
+    var host = main.querySelector(".page") || main;
     var box = document.createElement("div");
     box.id = "erp-hv-proc";
+    box.setAttribute("data-lang", curLang);
     box.style.cssText =
-      "margin:16px;padding:16px;border:1px solid rgba(10,10,10,.14);border-radius:0;background:#ffffff;color:#0a0a0a;font-family:Manrope,system-ui,sans-serif";
+      "margin:0 0 16px;padding:16px;border:1px solid rgba(10,10,10,.14);border-radius:0;background:#ffffff;color:#0a0a0a;font-family:Manrope,system-ui,sans-serif";
     box.innerHTML =
       "<h2 style='margin:0 0 8px;font-size:1.15rem'>" +
       tPair("จัดซื้อตามช่วงงบประมาณ", "Procurement by budget band") +
@@ -3346,8 +3423,14 @@
       "</div>" +
       "<div id='erp-hv-meta' style='font-size:.8rem;color:#64748b;margin-bottom:10px'></div>" +
       "<div id='erp-hv-actions' style='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px'></div>" +
-      "<div id='erp-hv-msg' style='min-height:1.2em;margin-bottom:8px;color:#0a0a0a;font-size:.9rem'></div>" +
-      "<pre id='erp-hv-out' style='white-space:pre-wrap;background:#f4f4f2;border:1px solid rgba(10,10,10,.14);border-radius:0;padding:12px;max-height:420px;overflow:auto;font-size:.8rem;color:rgba(10,10,10,.62)'></pre>";
+      "<div id='erp-hv-msg' style='min-height:1.2em;margin-bottom:10px;color:#15803d;font-weight:600;font-size:.88rem'></div>" +
+      "<div id='erp-hv-view'></div>" +
+      "<details style='margin-top:0.85rem;font-size:0.8rem;color:rgba(10,10,10,.6)'>" +
+      "<summary style='cursor:pointer;user-select:none'>" +
+      tPair("ดูข้อมูลดิบ (Developer JSON)", "Inspect raw payload (Developer JSON)") +
+      "</summary>" +
+      "<pre id='erp-hv-out' style='white-space:pre-wrap;background:#f4f4f2;border:1px solid rgba(10,10,10,.14);border-radius:0;padding:10px;max-height:300px;overflow:auto;font-size:.76rem;color:rgba(10,10,10,.62);margin-top:0.4rem'></pre>" +
+      "</details>";
 
     var anchor = host.querySelector("h1, h2, .card, form") || host.firstChild;
     if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(box, anchor);
@@ -3356,10 +3439,519 @@
     var band = procSelectedBand || "petty";
     var tenderId = null;
     var lastInvoiceId = null;
+    var lastSnapshot = null;
     var msg = box.querySelector("#erp-hv-msg");
     var out = box.querySelector("#erp-hv-out");
+    var view = box.querySelector("#erp-hv-view");
     var meta = box.querySelector("#erp-hv-meta");
     var actions = box.querySelector("#erp-hv-actions");
+
+    function esc(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function locTxt(s) {
+      var str = String(s == null ? "" : s);
+      return getLang() === "en" ? mapString(str, true) : str;
+    }
+
+    function badgeHtml(text, tone) {
+      var bg = "#f1f5f9", fg = "#0f172a";
+      if (tone === "ok") { bg = "#dcfce7"; fg = "#166534"; }
+      else if (tone === "warn") { bg = "#fef3c7"; fg = "#92400e"; }
+      else if (tone === "bad") { bg = "#fee2e2"; fg = "#991b1b"; }
+      else if (tone === "dark") { bg = "#0a0a0a"; fg = "#f4f4f2"; }
+      return (
+        "<span style='display:inline-block;padding:2px 8px;font-size:0.75rem;font-weight:600;background:" +
+        bg +
+        ";color:" +
+        fg +
+        "'>" +
+        esc(text) +
+        "</span>"
+      );
+    }
+
+    function statusBadge(st) {
+      var s = String(st || "").toLowerCase();
+      var map = {
+        pending_clearance: [tPair("รอเคลียร์บัญชี", "Pending Clearance"), "warn"],
+        cleared: [tPair("เคลียร์แล้ว", "Cleared"), "ok"],
+        balanced: [tPair("สมดุล", "Balanced"), "ok"],
+        variance: [tPair("มียอดค้าง/ไม่ตรง", "Variance"), "warn"],
+        received: [tPair("รับ PR+TOR", "PR+TOR Received"), ""],
+        quoting: [tPair("กำลังขอใบเสนอราคา", "Quoting"), "warn"],
+        board_open: [tPair("เปิดบอร์ดสาธารณะ", "Public Board Open"), "warn"],
+        evaluated: [tPair("AI ประเมินแล้ว", "AI Evaluated"), "warn"],
+        awaiting_manager_award: [tPair("รอผู้จัดการอนุมัติผู้ชนะ", "Awaiting Manager Award"), "warn"],
+        award_approved: [tPair("อนุมัติผู้ชนะแล้ว", "Award Approved"), "ok"],
+        award_rejected: [tPair("ไม่อนุมัติผู้ชนะ", "Award Rejected"), "bad"],
+        doc_issued: [tPair("ออก PO/สัญญาแล้ว", "PO/Contract Issued"), "ok"],
+        contract_pending_approval: [tPair("รออนุมัติสัญญา", "Contract Pending Approval"), "warn"],
+        awaiting_delivery_approval: [tPair("รอผู้จัดการอนุมัติรับของ", "Awaiting Receipt Approval"), "warn"],
+        delivered: [tPair("ตรวจรับแล้ว", "Delivered"), "ok"],
+        awaiting_invoice: [tPair("รอใบแจ้งหนี้", "Awaiting Invoice"), "warn"],
+        invoice_received: [tPair("รับใบแจ้งหนี้แล้ว", "Invoice Received"), "warn"],
+        invoice_rejected: [tPair("ปฏิเสธใบแจ้งหนี้", "Invoice Rejected"), "bad"],
+        ap_posted: [tPair("ตั้งเจ้าหนี้ (AP) แล้ว", "AP Posted"), "ok"],
+        pending_send: [tPair("รอส่งตัวจริง", "Pending Send"), "warn"],
+        sent_to_accounting: [tPair("กำลังส่งบัญชี", "In Transit"), "warn"],
+        in_transit: [tPair("กำลังส่งบัญชี", "In Transit"), "warn"],
+        received_by_accounting: [tPair("บัญชีรับแล้ว", "Received"), "ok"],
+        closed: [tPair("ปิดรอบแล้ว", "Closed"), "ok"],
+      };
+      var hit = map[s] || [s || "-", ""];
+      return badgeHtml(hit[0], hit[1]);
+    }
+
+    function kpiCard(label, value, sub) {
+      return (
+        "<div style='border:1px solid rgba(10,10,10,.14);padding:0.65rem 0.8rem;background:#fafaf8'>" +
+        "<div style='font-size:0.72rem;color:rgba(10,10,10,.6);text-transform:uppercase;letter-spacing:.04em'>" +
+        esc(label) +
+        "</div>" +
+        "<div style='font-size:1.15rem;font-weight:700;margin:2px 0'>" +
+        esc(value) +
+        "</div>" +
+        (sub ? "<div style='font-size:0.74rem;color:rgba(10,10,10,.58)'>" + esc(sub) + "</div>" : "") +
+        "</div>"
+      );
+    }
+
+    function renderView(snap) {
+      lastSnapshot = snap;
+      if (!view || !snap) return;
+      var stats = snap.mock_stats || {};
+      var c = stats.counts || {};
+      var petty = snap.petty_cash || {};
+      var docs = snap.documents || {};
+      var allTenders = snap.all_tenders || [];
+      var t = snap.selected_tender;
+      var cur = "THB";
+
+      // 1) KPI Summary Strip
+      var pendingPur = (petty.purchases || []).filter(function (x) {
+        return x.status === "pending_clearance";
+      }).length;
+      var html =
+        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.6rem;margin-bottom:1rem'>" +
+        kpiCard(
+          tPair("เงินสดยืมคงเหลือ", "Petty Cash Balance"),
+          Number(petty.balance_thb || 0).toLocaleString() + " " + cur,
+          tPair("วงเงิน ", "Float ") +
+            Number(petty.float_thb || 50000).toLocaleString() +
+            " · " +
+            tPair("รอเคลียร์ ", "Pending ") +
+            pendingPur
+        ) +
+        kpiCard(
+          tPair("ผู้ประกอบการ (Vendors)", "Registered Vendors"),
+          String(c.vendors || 0),
+          tPair("บอร์ดสาธารณะ ", "Public board ") + (snap.board_count || 0)
+        ) +
+        kpiCard(
+          tPair("โครงการจัดซื้อ (Tenders)", "Active Tenders"),
+          String(c.tenders || 0),
+          tPair("ใบเสนอราคา ", "Bids ") + (c.bids || 0)
+        ) +
+        kpiCard(
+          tPair("เอกสารสแกนแล้ว", "Scanned Docs"),
+          String(docs.total_scanned || 0),
+          tPair("ใบแจ้งหนี้ผู้ขาย ", "Vendor invoices ") + (snap.vendor_invoices_count || 0)
+        ) +
+        kpiCard(
+          tPair("ตัวจริงรอส่งบัญชี", "Pending Originals"),
+          String(docs.pending_physical_send || 0),
+          tPair("ระหว่างส่ง ", "In transit ") + (docs.in_transit_to_accounting || 0)
+        ) +
+        "</div>";
+
+      // 2) Band-specific structured tables
+      if (band === "petty") {
+        var purchases = petty.purchases || [];
+        var clears = petty.clearance_batches || [];
+        var recons = petty.month_reconciles || [];
+        var pendDocs = docs.pending_physical_items || [];
+        var transitDocs = docs.in_transit_items || [];
+
+        html +=
+          "<div style='display:flex;flex-wrap:wrap;gap:0.4rem;margin-bottom:0.75rem;border-bottom:1px solid rgba(10,10,10,.12);padding-bottom:0.5rem'>" +
+          [
+            ["purchases", tPair("รายการซื้อเงินสด (" + purchases.length + ")", "Cash Purchases (" + purchases.length + ")")],
+            ["clearances", tPair("รอบเคลียร์บัญชี (" + clears.length + ")", "Clearance Batches (" + clears.length + ")")],
+            ["reconciles", tPair("กระทบยอดสิ้นเดือน (" + recons.length + ")", "Month Reconciles (" + recons.length + ")")],
+            ["originals", tPair("เอกสารตัวจริงส่งบัญชี (" + (pendDocs.length + transitDocs.length) + ")", "Physical Originals (" + (pendDocs.length + transitDocs.length) + ")")],
+          ]
+            .map(function (item) {
+              var on = procPettySubtab === item[0];
+              return (
+                "<button type='button' data-petty-sub='" +
+                item[0] +
+                "' style='padding:0.35rem 0.7rem;font-size:0.82rem;cursor:pointer;border:1px solid rgba(10,10,10,.18);background:" +
+                (on ? "#0a0a0a" : "#fff") +
+                ";color:" +
+                (on ? "#f4f4f2" : "#0a0a0a") +
+                ";font-weight:600'>" +
+                esc(item[1]) +
+                "</button>"
+              );
+            })
+            .join("") +
+          "</div>";
+
+        if (procPettySubtab === "purchases") {
+          html +=
+            "<div style='overflow:auto;max-height:340px'><table class='data-table'><thead><tr>" +
+            "<th>" + tPair("รหัส", "ID") + "</th>" +
+            "<th>" + tPair("รายการ", "Title") + "</th>" +
+            "<th>" + tPair("แผนก", "Dept") + "</th>" +
+            "<th>" + tPair("ร้านค้า", "Vendor") + "</th>" +
+            "<th>" + tPair("ใบเสร็จ", "Receipt") + "</th>" +
+            "<th style='text-align:right'>" + tPair("จำนวนเงิน (THB)", "Amount (THB)") + "</th>" +
+            "<th>" + tPair("สถานะ", "Status") + "</th>" +
+            "</tr></thead><tbody>" +
+            purchases
+              .slice(0, 20)
+              .map(function (r) {
+                return (
+                  "<tr><td><code>" + esc(r.id) + "</code></td>" +
+                  "<td>" + esc(locTxt(r.title)) + "</td>" +
+                  "<td>" + esc(r.department || "-") + "</td>" +
+                  "<td>" + esc(locTxt(r.vendor_name || "-")) + "</td>" +
+                  "<td><code>" + esc(r.receipt_no || "-") + "</code></td>" +
+                  "<td style='text-align:right;font-weight:600'>" + fmtMoney(r.amount) + "</td>" +
+                  "<td>" + statusBadge(r.status) + "</td></tr>"
+                );
+              })
+              .join("") +
+            "</tbody></table></div>";
+        } else if (procPettySubtab === "clearances") {
+          html +=
+            "<div style='overflow:auto;max-height:340px'><table class='data-table'><thead><tr>" +
+            "<th>" + tPair("รหัสรอบ", "Batch ID") + "</th>" +
+            "<th>" + tPair("อ้างอิงบัญชี", "Accounting Ref") + "</th>" +
+            "<th>" + tPair("จำนวนบิล", "Receipts") + "</th>" +
+            "<th style='text-align:right'>" + tPair("ยอดรวม (THB)", "Total (THB)") + "</th>" +
+            "<th>" + tPair("สถานะ", "Status") + "</th>" +
+            "</tr></thead><tbody>" +
+            clears
+              .slice(0, 20)
+              .map(function (r) {
+                return (
+                  "<tr><td><code>" + esc(r.id) + "</code></td>" +
+                  "<td><code>" + esc(r.accounting_ref || "-") + "</code></td>" +
+                  "<td>" + ((r.purchase_ids && r.purchase_ids.length) || 0) + "</td>" +
+                  "<td style='text-align:right;font-weight:600'>" + fmtMoney(r.amount) + "</td>" +
+                  "<td>" + statusBadge(r.status === "sent_to_accounting" ? "cleared" : r.status) + "</td></tr>"
+                );
+              })
+              .join("") +
+            "</tbody></table></div>";
+        } else if (procPettySubtab === "reconciles") {
+          html +=
+            "<div style='overflow:auto;max-height:340px'><table class='data-table'><thead><tr>" +
+            "<th>" + tPair("เดือน", "Month") + "</th>" +
+            "<th style='text-align:right'>" + tPair("วงเงิน", "Float") + "</th>" +
+            "<th style='text-align:right'>" + tPair("ใช้ไป", "Spent") + "</th>" +
+            "<th style='text-align:right'>" + tPair("คงเหลือ", "Balance") + "</th>" +
+            "<th>" + tPair("ค้างเคลียร์", "Pending") + "</th>" +
+            "<th>" + tPair("ผลกระทบยอด", "Result") + "</th>" +
+            "</tr></thead><tbody>" +
+            recons
+              .slice(0, 20)
+              .map(function (r) {
+                return (
+                  "<tr><td><b>" + esc(r.month) + "</b></td>" +
+                  "<td style='text-align:right'>" + fmtMoney(r.float_thb) + "</td>" +
+                  "<td style='text-align:right'>" + fmtMoney(r.spent_thb) + "</td>" +
+                  "<td style='text-align:right;font-weight:600'>" + fmtMoney(r.balance_thb) + "</td>" +
+                  "<td>" + (r.pending_count || 0) + "</td>" +
+                  "<td>" + statusBadge(r.balanced ? "balanced" : "variance") + "</td></tr>"
+                );
+              })
+              .join("") +
+            "</tbody></table></div>";
+        } else {
+          var combined = transitDocs.slice(0, 10).concat(pendDocs.slice(0, 15));
+          html +=
+            "<div style='overflow:auto;max-height:340px'><table class='data-table'><thead><tr>" +
+            "<th>" + tPair("รหัสเอกสาร", "Doc ID") + "</th>" +
+            "<th>" + tPair("เคส", "Case") + "</th>" +
+            "<th>" + tPair("ประเภท", "Type") + "</th>" +
+            "<th>" + tPair("ไฟล์สแกน", "Scanned File") + "</th>" +
+            "<th>" + tPair("สถานะตัวจริง", "Original Status") + "</th>" +
+            "</tr></thead><tbody>" +
+            combined
+              .map(function (d) {
+                var dtype = getLang() === "en" ? mapString(d.doc_type_th || d.doc_type || "", true) : d.doc_type_th || d.doc_type;
+                return (
+                  "<tr><td><code>" + esc(d.id) + "</code></td>" +
+                  "<td><code>" + esc(d.case_id || "-") + "</code></td>" +
+                  "<td>" + esc(dtype) + "</td>" +
+                  "<td>" + esc(d.filename || "-") + "</td>" +
+                  "<td>" + statusBadge(d.physical_status) + "</td></tr>"
+                );
+              })
+              .join("") +
+            "</tbody></table></div>";
+        }
+      } else {
+        // Band B (mid) or Band C (high): Tender Picker + Progress Stepper + Bids Table
+        var wantBand = band === "mid" ? "mid_value" : "high_value";
+        var bandTenders = allTenders.filter(function (x) {
+          return x.threshold === wantBand;
+        });
+
+        html +=
+          "<div style='display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;margin-bottom:0.85rem;padding:0.65rem 0.75rem;background:#f7f7f5;border:1px solid rgba(10,10,10,.12)'>" +
+          "<label style='margin:0;font-weight:600;color:#0a0a0a;white-space:nowrap'>" +
+          tPair("เลือกโครงการตรวจสอบ:", "Inspect Tender:") +
+          "</label>" +
+          "<select id='erp-hv-tender-pick' style='margin:0;flex:1;min-width:260px;max-width:520px'>" +
+          bandTenders
+            .slice(0, 40)
+            .map(function (item) {
+              var selAttr = t && item.id === t.id ? " selected" : "";
+              return (
+                "<option value='" +
+                esc(item.id) +
+                "'" +
+                selAttr +
+                ">" +
+                esc(item.id) +
+                " · " +
+                esc(locTxt(item.title)) +
+                " (" +
+                Number(item.budget || 0).toLocaleString() +
+                " THB · " +
+                esc(item.status) +
+                ")</option>"
+              );
+            })
+            .join("") +
+          "</select></div>";
+
+        if (t) {
+          var stages = [
+            ["received", tPair("1. PR+TOR", "1. PR+TOR")],
+            ["quoting", tPair("2. ขอราคา ≥3 ราย", "2. Quotes ≥3")],
+            ["board_open", tPair("3. บอร์ดสาธารณะ", "3. Public Board")],
+            ["evaluated", tPair("4. AI ประเมิน", "4. AI Evaluate")],
+            ["award_approved", tPair("5. อนุมัติผู้ชนะ", "5. Award")],
+            ["doc_issued", tPair("6. PO/สัญญา", "6. PO/Contract")],
+            ["delivered", tPair("7. ตรวจรับ", "7. Delivery")],
+            ["ap_posted", tPair("8. ตั้งเจ้าหนี้ AP", "8. AP Posted")],
+          ];
+          var orderMap = {
+            received: 0,
+            quoting: 1,
+            board_open: 2,
+            evaluated: 3,
+            awaiting_manager_award: 3,
+            award_approved: 4,
+            doc_issued: 5,
+            contract_pending_approval: 5,
+            awaiting_delivery_approval: 6,
+            delivered: 6,
+            awaiting_invoice: 6,
+            invoice_received: 6,
+            ap_posted: 7,
+          };
+          var curStep = orderMap[t.status] != null ? orderMap[t.status] : 0;
+
+          html +=
+            "<div style='border:1px solid rgba(10,10,10,.14);padding:0.85rem;margin-bottom:0.85rem;background:#fff'>" +
+            "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.6rem'>" +
+            "<div><div style='font-size:0.75rem;color:rgba(10,10,10,.55)'><code>" +
+            esc(t.id) +
+            "</code> · PR <code>" +
+            esc(t.pr_id || "-") +
+            "</code> · " +
+            esc(t.department || "-") +
+            "</div><div style='font-size:1rem;font-weight:700'>" +
+            esc(locTxt(t.title)) +
+            "</div></div>" +
+            "<div style='text-align:right'><div style='font-size:1.05rem;font-weight:700'>" +
+            fmtMoney(t.budget) +
+            " " +
+            esc(t.currency || "THB") +
+            "</div>" +
+            statusBadge(t.status) +
+            "</div></div>";
+
+          // Progress stepper
+          html +=
+            "<div style='display:flex;flex-wrap:wrap;gap:4px;margin-bottom:0.75rem'>" +
+            stages
+              .map(function (st, idx) {
+                var done = idx <= curStep;
+                return (
+                  "<span style='padding:3px 8px;font-size:0.74rem;font-weight:600;border:1px solid " +
+                  (done ? "#0a0a0a" : "rgba(10,10,10,.16)") +
+                  ";background:" +
+                  (done ? "#0a0a0a" : "#fff") +
+                  ";color:" +
+                  (done ? "#f4f4f2" : "rgba(10,10,10,.55)") +
+                  "'>" +
+                  (done ? "✓ " : "") +
+                  esc(st[1]) +
+                  "</span>"
+                );
+              })
+              .join("") +
+            "</div>";
+
+          // Key details strip (Market research / AI Award / PO / Delivery)
+          var details = [];
+          if (t.market_research && t.market_research.market_median) {
+            details.push(
+              tPair("ราคากลางออนไลน์: ", "Market Median: ") +
+                "<b>" +
+                fmtMoney(t.market_research.market_median) +
+                " THB</b> (" +
+                fmtMoney(t.market_research.market_min) +
+                " – " +
+                fmtMoney(t.market_research.market_max) +
+                ")"
+            );
+          }
+          var aiWinName = t.ai_award && (t.ai_award.winner_vendor_name || t.ai_award.recommended_vendor_name);
+          var aiWinAmt = t.ai_award && (t.ai_award.winner_amount != null ? t.ai_award.winner_amount : t.ai_award.recommended_amount);
+          if (aiWinName) {
+            details.push(
+              tPair("AI แนะนำผู้ชนะ: ", "AI Recommended Winner: ") +
+                "<b>" +
+                esc(aiWinName) +
+                "</b> (" +
+                fmtMoney(aiWinAmt) +
+                " THB)"
+            );
+          }
+          if (t.document && t.document.number) {
+            details.push(
+              tPair("เอกสารที่ออก: ", "Issued Doc: ") +
+                "<code>" +
+                esc((t.document.type || "").toUpperCase() + " " + t.document.number) +
+                "</code> (" +
+                fmtMoney(t.document.amount) +
+                " THB)"
+            );
+          }
+          if (t.delivery && t.delivery.received_at) {
+            details.push(
+              tPair("ตรวจรับแล้ว: ", "Delivered: ") +
+                (t.delivery.qty || 0) +
+                " · " +
+                (t.delivery.manager_approved
+                  ? tPair("ผู้จัดการอนุมัติแล้ว (ตัดเข้าสต็อกแล้ว)", "Manager Approved (Stock Posted)")
+                  : tPair("รอผู้จัดการอนุมัติ", "Awaiting Manager Approval"))
+            );
+          }
+          if (details.length) {
+            html +=
+              "<div style='font-size:0.82rem;line-height:1.55;background:#f7f7f5;padding:0.55rem 0.75rem;margin-bottom:0.75rem'>" +
+              details.join("<br/>") +
+              "</div>";
+          }
+
+          // Bids comparison table
+          var bids = t.bids || [];
+          var recBidId = t.ai_award && (t.ai_award.winner_bid_id || t.ai_award.recommended_bid_id);
+          html +=
+            "<h4 style='margin:0 0 0.4rem;font-size:0.88rem'>" +
+            tPair("ตารางเปรียบเทียบใบเสนอราคา (" + bids.length + " ราย)", "Bid Comparison (" + bids.length + " quotes)") +
+            "</h4>" +
+            "<div style='overflow:auto'><table class='data-table'><thead><tr>" +
+            "<th>" + tPair("ผู้เสนอราคา", "Vendor") + "</th>" +
+            "<th>" + tPair("ช่องทาง", "Channel") + "</th>" +
+            "<th style='text-align:right'>" + tPair("ราคาเสนอ (THB)", "Quoted Price (THB)") + "</th>" +
+            "<th>" + tPair("ผลตรวจ TOR", "TOR Fit") + "</th>" +
+            "<th>" + tPair("หมายเหตุ", "Notes") + "</th>" +
+            "</tr></thead><tbody>" +
+            bids
+              .map(function (b) {
+                var isWin = recBidId && b.id === recBidId;
+                return (
+                  "<tr" +
+                  (isWin ? " style='background:#f0fdf4'" : "") +
+                  "><td><b>" +
+                  esc(locTxt(b.vendor_name || b.vendor_id)) +
+                  "</b>" +
+                  (isWin ? " " + badgeHtml(tPair("★ AI แนะนำ", "★ AI Winner"), "ok") : "") +
+                  "</td><td>" +
+                  esc(b.channel || "-") +
+                  "</td><td style='text-align:right;font-weight:700'>" +
+                  fmtMoney(b.amount) +
+                  "</td><td>" +
+                  (b.tor_compliant
+                    ? badgeHtml(tPair("✓ ผ่าน TOR", "✓ TOR Pass"), "ok")
+                    : badgeHtml(tPair("✕ ไม่ครบ TOR", "✕ Fail TOR"), "bad")) +
+                  "</td><td>" +
+                  esc(locTxt(b.notes || "-")) +
+                  "</td></tr>"
+                );
+              })
+              .join("") +
+            "</tbody></table></div></div>";
+        }
+
+        // Pending physical originals preview table below
+        var pDocs = (docs.in_transit_items || []).slice(0, 3).concat((docs.pending_physical_items || []).slice(0, 5));
+        if (pDocs.length) {
+          html +=
+            "<div style='border:1px solid rgba(10,10,10,.12);padding:0.75rem;background:#fafaf8'>" +
+            "<h4 style='margin:0 0 0.4rem;font-size:0.86rem'>" +
+            tPair("เอกสารภาษีรอส่งตัวจริงให้บัญชี (ตัวอย่างล่าสุด)", "Tax Originals Pending Delivery to Accounting (Latest)") +
+            "</h4>" +
+            "<div style='overflow:auto'><table class='data-table'><thead><tr>" +
+            "<th>" + tPair("เคส", "Case") + "</th>" +
+            "<th>" + tPair("ประเภท", "Doc Type") + "</th>" +
+            "<th>" + tPair("ไฟล์สแกน", "File") + "</th>" +
+            "<th>" + tPair("สถานะ", "Status") + "</th>" +
+            "</tr></thead><tbody>" +
+            pDocs
+              .map(function (d) {
+                var dtype = getLang() === "en" ? mapString(d.doc_type_th || d.doc_type || "", true) : d.doc_type_th || d.doc_type;
+                return (
+                  "<tr><td><code>" + esc(d.case_id || "-") + "</code></td>" +
+                  "<td>" + esc(dtype) + "</td>" +
+                  "<td>" + esc(d.filename || "-") + "</td>" +
+                  "<td>" + statusBadge(d.physical_status) + "</td></tr>"
+                );
+              })
+              .join("") +
+            "</tbody></table></div></div>";
+        }
+      }
+
+      view.innerHTML = html;
+
+      // Bind sub-tabs (Band A) and tender selector (Band B/C)
+      view.querySelectorAll("[data-petty-sub]").forEach(function (sb) {
+        sb.addEventListener("click", function () {
+          procPettySubtab = sb.getAttribute("data-petty-sub") || "purchases";
+          renderView(lastSnapshot);
+        });
+      });
+      var sel = view.querySelector("#erp-hv-tender-pick");
+      if (sel) {
+        sel.addEventListener("change", function () {
+          tenderId = sel.value;
+          var chosen = allTenders.find(function (x) {
+            return x.id === tenderId;
+          });
+          if (chosen && lastSnapshot) {
+            lastSnapshot.selected_tender = chosen;
+            renderView(lastSnapshot);
+            show(lastSnapshot);
+          }
+        });
+      }
+    }
 
     function show(obj) {
       out.textContent = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
@@ -3559,21 +4151,35 @@
               Number(petty.balance_thb || 0).toLocaleString() +
               " THB"
             : "");
-        show({
+        var snap = {
           band: band,
           mock_stats: stats,
           selected_tender: t,
+          all_tenders: tenders,
           petty_cash: petty,
           documents: {
             total_scanned: docs.total_scanned,
             counts_by_type: docs.counts_by_type,
             pending_physical_send: docs.pending_physical_send,
             in_transit_to_accounting: docs.in_transit_to_accounting,
-            pending_physical_items: (docs.pending_physical_items || []).slice(0, 5),
+            pending_physical_items: (docs.pending_physical_items || []).slice(0, 20),
+            in_transit_items: (docs.in_transit_items || []).slice(0, 15),
           },
           board_count: (arr[2].items || []).length,
           accounting_alerts_count: (arr[3].items || []).length,
           vendor_invoices_count: (arr[4].items || []).length,
+        };
+        renderView(snap);
+        show({
+          band: snap.band,
+          mock_stats: snap.mock_stats,
+          selected_tender: snap.selected_tender,
+          petty_cash_balance: petty.balance_thb,
+          documents_summary: {
+            total_scanned: docs.total_scanned,
+            pending_physical_send: docs.pending_physical_send,
+            in_transit_to_accounting: docs.in_transit_to_accounting,
+          },
         });
         var invs = arr[4].items || [];
         if (invs[0]) lastInvoiceId = invs[0].id;

@@ -611,21 +611,23 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
         ("contract", True),
         ("important", True),
     ]
-    # Anchor walkthrough docs
-    seed_rows.extend(
-        [
-            ("petty", "petty-101", "pr", "PR-petty-101.pdf", False),
-            ("petty", "petty-101", "tor", "TOR-petty-101.pdf", False),
-            ("petty", "petty-101", "receipt", "RC-8801.pdf", True),
-            ("petty", "petty-102", "pr", "PR-petty-102.pdf", False),
-            ("petty", "petty-102", "tor", "TOR-petty-102.pdf", False),
-            ("petty", "petty-102", "receipt", "RC-8802.pdf", True),
-            ("tender", "tender-mid-001", "pr", "PR-mid-1001.pdf", False),
-            ("tender", "tender-mid-001", "tor", "TOR-mid-1001.pdf", False),
-            ("tender", "tender-hv-001", "pr", "PR-hv-1001.pdf", False),
-            ("tender", "tender-hv-001", "tor", "TOR-hv-1001.pdf", False),
-        ]
-    )
+    # Anchor walkthrough docs: ensure every pending_clearance petty purchase & every seeded tender has baseline scans
+    for p_item in purchases:
+        if p_item["status"] == "pending_clearance":
+            seed_rows.extend(
+                [
+                    ("petty", p_item["id"], "pr", f"PR-{p_item['id']}.pdf", False),
+                    ("petty", p_item["id"], "tor", f"TOR-{p_item['id']}.pdf", False),
+                    ("petty", p_item["id"], "receipt", f"{p_item['receipt_no']}.pdf", True),
+                ]
+            )
+    for t_item in TENDERS:
+        seed_rows.extend(
+            [
+                ("tender", t_item["id"], "pr", f"PR-{t_item['id']}.pdf", False),
+                ("tender", t_item["id"], "tor", f"TOR-{t_item['id']}.pdf", False),
+            ]
+        )
     # ≥50 per doc type
     for doc_type, physical in doc_types_cycle:
         for i in range(n):
