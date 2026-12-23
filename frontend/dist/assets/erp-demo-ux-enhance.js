@@ -1428,16 +1428,30 @@
             });
         });
 
-        body.querySelector("[data-acc-reset]").addEventListener("click", function () {
-          if (
-            !confirm(
-              tPair(
-                "รีเซ็ตข้อมูลทดลองทั้งหมดของอีเมลนี้กลับเป็นค่าเริ่มต้นหรือไม่?",
-                "Reset all sandbox data for this email back to starter defaults?"
-              )
-            )
-          )
+        var resetBtn = body.querySelector("[data-acc-reset]");
+        resetBtn.addEventListener("click", function () {
+          if (resetBtn.getAttribute("data-confirming") !== "1") {
+            resetBtn.setAttribute("data-confirming", "1");
+            resetBtn.style.background = "#b42318";
+            resetBtn.style.color = "#ffffff";
+            resetBtn.style.borderColor = "#b42318";
+            resetBtn.textContent = tPair(
+              "คลิกอีกครั้งเพื่อยืนยันรีเซ็ตข้อมูล",
+              "Click again to confirm reset"
+            );
+            setTimeout(function () {
+              if (resetBtn && resetBtn.getAttribute("data-confirming") === "1") {
+                resetBtn.removeAttribute("data-confirming");
+                resetBtn.style.background = "";
+                resetBtn.style.color = "";
+                resetBtn.style.borderColor = "";
+                resetBtn.textContent = tPair("รีเซ็ตข้อมูลทดลอง", "Reset Sandbox Data");
+              }
+            }, 6000);
             return;
+          }
+          resetBtn.disabled = true;
+          resetBtn.textContent = tPair("กำลังรีเซ็ต…", "Resetting…");
           fetch("/api/account/reset-workspace", { method: "POST", headers: authHeaders() })
             .then(function () {
               window.location.reload();
@@ -4125,32 +4139,18 @@
           getLang() === "en"
             ? m.scan_policy_en || "Scan-first policy for all cases"
             : m.scan_policy_th || "สแกนก่อนทุกกรณี";
+        meta.style.lineHeight = "1.45";
+        meta.style.wordBreak = "break-word";
         meta.textContent =
-          "mock≥" +
-          (stats.mock_set_size || 50) +
-          " · vendors " +
-          (c.vendors || 0) +
-          " · tenders " +
-          (c.tenders || 0) +
-          " · docs " +
-          (c.proc_documents || 0) +
-          " · scans " +
-          (c.seed_document_scans || 0) +
-          " · " +
           policyText +
           " · " +
-          tPair("รอส่งตัวจริง ", "pending originals ") +
-          (docs.pending_physical_send || 0) +
-          " · " +
-          tPair("แท็บ: ", "tab: ") +
-          band +
-          (tenderId ? " · tender: " + tenderId : "") +
+          tPair("ช่วงงบ: ", "Band: ") +
           (band === "petty"
-            ? " · " +
-              tPair("คงเหลือ ", "balance ") +
-              Number(petty.balance_thb || 0).toLocaleString() +
-              " THB"
-            : "");
+            ? tPair("A) เงินสดยืม ≤10k", "A) Petty Cash ≤10k")
+            : band === "mid"
+              ? tPair("B) งบกลาง 10k–100k", "B) Mid 10k–100k")
+              : tPair("C) งบสูง >100k", "C) High >100k")) +
+          (tenderId ? " · Tender: " + tenderId : "");
         var snap = {
           band: band,
           mock_stats: stats,
@@ -4186,6 +4186,86 @@
       });
     }
 
+    function openProcModal(opts) {
+      var prev = document.getElementById("erp-proc-modal");
+      if (prev) prev.remove();
+      var ov = document.createElement("div");
+      ov.id = "erp-proc-modal";
+      ov.style.cssText =
+        "position:fixed;inset:0;z-index:2147483642;background:rgba(10,10,10,.48);display:flex;align-items:center;justify-content:center;padding:1rem;overflow:auto;font-family:Manrope,system-ui,sans-serif;color:#0a0a0a";
+      ov.innerHTML =
+        "<div role='dialog' aria-modal='true' style='width:100%;max-width:520px;background:#ffffff;border:1px solid rgba(10,10,10,.22);padding:1.35rem 1.45rem;max-height:92vh;overflow:auto;box-shadow:0 18px 48px rgba(0,0,0,.18)'>" +
+        "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;margin-bottom:0.65rem'>" +
+        "<div><h3 style='margin:0;font-size:1.08rem;font-family:Syne,system-ui,sans-serif'>" +
+        esc(opts.title || "") +
+        "</h3>" +
+        (opts.subtitle
+          ? "<p style='margin:0.25rem 0 0;font-size:0.82rem;color:rgba(10,10,10,.62)'>" +
+            esc(opts.subtitle) +
+            "</p>"
+          : "") +
+        "</div>" +
+        "<button type='button' data-pm-close aria-label='Close' style='border:1px solid rgba(10,10,10,.18);background:#fff;color:#0a0a0a;padding:0.2rem 0.55rem;cursor:pointer;font-size:0.88rem'>✕</button>" +
+        "</div>" +
+        "<form data-pm-form novalidate>" +
+        opts.bodyHtml +
+        "<div data-pm-err style='color:#b42318;font-size:0.82rem;margin:0.55rem 0 0;min-height:1.1em'></div>" +
+        "<div style='display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid rgba(10,10,10,.12)'>" +
+        "<button type='button' data-pm-cancel class='btn'>" +
+        tPair("ยกเลิก", "Cancel") +
+        "</button>" +
+        "<button type='submit' data-pm-submit class='btn btn-primary'>" +
+        esc(opts.submitLabel || tPair("บันทึก", "Submit")) +
+        "</button>" +
+        "</div></form></div>";
+      document.body.appendChild(ov);
+
+      function closeModal() {
+        document.removeEventListener("keydown", onKey);
+        ov.remove();
+      }
+      function onKey(e) {
+        if (e.key === "Escape") closeModal();
+      }
+      document.addEventListener("keydown", onKey);
+      ov.querySelector("[data-pm-close]").addEventListener("click", closeModal);
+      ov.querySelector("[data-pm-cancel]").addEventListener("click", closeModal);
+      ov.addEventListener("click", function (e) {
+        if (e.target === ov) closeModal();
+      });
+
+      var form = ov.querySelector("[data-pm-form]");
+      var errEl = ov.querySelector("[data-pm-err]");
+      var subBtn = ov.querySelector("[data-pm-submit]");
+      var firstInp = form.querySelector("input:not([type='checkbox']):not([type='file']), select, textarea");
+      if (firstInp) setTimeout(function () { try { firstInp.focus(); } catch (e) {} }, 20);
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        errEl.textContent = "";
+        subBtn.disabled = true;
+        var origLabel = subBtn.textContent;
+        subBtn.textContent = tPair("กำลังบันทึก…", "Saving…");
+        Promise.resolve()
+          .then(function () {
+            return opts.onSubmit(form, errEl);
+          })
+          .then(function (ok) {
+            if (ok === false) {
+              subBtn.disabled = false;
+              subBtn.textContent = origLabel;
+              return;
+            }
+            closeModal();
+          })
+          .catch(function (err) {
+            subBtn.disabled = false;
+            subBtn.textContent = origLabel;
+            errEl.textContent = (err && err.message) || String(err);
+          });
+      });
+    }
+
     renderActions();
 
     box.addEventListener("click", function (ev) {
@@ -4204,66 +4284,373 @@
       var btn = ev.target.closest("[data-hv]");
       if (!btn) return;
       var act = btn.getAttribute("data-hv");
+
+      // Modal-backed actions (no native browser prompt!)
+      if (act === "scanPetty" || act === "scanTender") {
+        var isPettyScan = act === "scanPetty";
+        if (!isPettyScan && !tenderId) {
+          setMsg(tPair("ยังไม่มีโครงการที่เลือก", "No tender selected"));
+          return;
+        }
+        var pettyList = (lastSnapshot && lastSnapshot.petty_cash && lastSnapshot.petty_cash.purchases) || [];
+        var defCase = isPettyScan ? (pettyList[0] && pettyList[0].id) || "petty-101" : tenderId;
+        var caseOpts = isPettyScan
+          ? "<datalist id='erp-pm-cases'>" +
+            pettyList.slice(0, 20).map(function (x) {
+              return "<option value='" + esc(x.id) + "'>" + esc(x.id + " — " + locTxt(x.title)) + "</option>";
+            }).join("") +
+            "</datalist>"
+          : "";
+        var docBoxes = isPettyScan
+          ? [
+              ["pr", tPair("ใบขอซื้อ (PR)", "Purchase Request (PR)"), true],
+              ["tor", tPair("TOR / สเปก", "TOR / Specification"), true],
+              ["receipt", tPair("ใบเสร็จรับเงิน (ส่งตัวจริงภายหลัง)", "Receipt (send original later)"), true],
+              ["tax_invoice", tPair("ใบกำกับภาษี (ถ้ามี)", "Tax Invoice (optional)"), false],
+            ]
+          : [
+              ["pr", tPair("ใบขอซื้อ (PR)", "Purchase Request (PR)"), true],
+              ["tor", tPair("TOR / ขอบเขตงาน", "TOR / Specification"), true],
+              ["quote", tPair("ใบเสนอราคา (Quotation)", "Vendor Quotation"), false],
+              ["tax_invoice", tPair("ใบกำกับภาษี", "Tax Invoice"), false],
+            ];
+        openProcModal({
+          title: isPettyScan
+            ? tPair("สแกนเอกสารเงินสดยืม (PR + TOR + ใบเสร็จ)", "Scan Petty Cash Documents (PR + TOR + Receipt)")
+            : tPair("สแกนเอกสารโครงการจัดซื้อ (PR + TOR)", "Scan Tender Documents (PR + TOR)"),
+          subtitle: tPair(
+            "สแกนเอกสารเข้าระบบก่อนทุกกรณี — ตัวจริงใบเสร็จ/ใบกำกับภาษีส่งให้บัญชีตามหลังเพื่อยื่นภาษี",
+            "Scan documents into the system first — send original receipts/tax invoices to accounting later for tax filing."
+          ),
+          submitLabel: tPair("สแกนและบันทึกเข้าระบบ", "Scan & Save to System"),
+          bodyHtml:
+            "<div style='display:grid;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            (isPettyScan ? tPair("รหัสรายการเงินสดยืม (Case ID)", "Petty Cash Case ID") : tPair("รหัสโครงการ (Tender ID)", "Tender ID")) +
+            "</label><input name='case_id' value='" +
+            esc(defCase) +
+            "'" +
+            (isPettyScan ? " list='erp-pm-cases'" : " readonly style='background:#f7f7f5'") +
+            " required />" +
+            caseOpts +
+            "</div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("ประเภทเอกสารที่จะสแกนเข้าระบบ", "Document Types to Scan") +
+            "</label><div style='display:grid;gap:0.35rem;padding:0.55rem 0.65rem;background:#fafaf8;border:1px solid rgba(10,10,10,.12)'>" +
+            docBoxes
+              .map(function (b) {
+                return (
+                  "<label style='display:flex;align-items:center;gap:0.45rem;font-size:0.83rem;margin:0;cursor:pointer'>" +
+                  "<input type='checkbox' name='doc_type' value='" +
+                  b[0] +
+                  "'" +
+                  (b[2] ? " checked" : "") +
+                  " style='width:auto;margin:0' />" +
+                  "<span>" +
+                  esc(b[1]) +
+                  "</span></label>"
+                );
+              })
+              .join("") +
+            "</div></div>" +
+            "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("แหล่งที่มาการสแกน", "Scan Source") +
+            "</label><select name='source'>" +
+            "<option value='upload'>" + tPair("อัปโหลด / เครื่องสแกน", "Upload / Scanner") + "</option>" +
+            "<option value='camera'>" + tPair("ถ่ายภาพจากมือถือ", "Mobile Camera") + "</option>" +
+            "<option value='email'>" + tPair("ไฟล์ PDF จากอีเมล", "Email PDF") + "</option>" +
+            "</select></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("แนบไฟล์สแกน (ไม่บังคับ)", "Attach Scan File (optional)") +
+            "</label><input type='file' name='scan_file' accept='image/*,application/pdf' style='font-size:0.8rem' /></div>" +
+            "</div></div>",
+          onSubmit: function (form, errEl) {
+            var cid = (form.querySelector("[name='case_id']").value || "").trim();
+            if (!cid) {
+              errEl.textContent = tPair("กรุณาระบุรหัสรายการ", "Please enter a case ID");
+              return false;
+            }
+            var types = Array.from(form.querySelectorAll("input[name='doc_type']:checked")).map(function (x) {
+              return x.value;
+            });
+            if (!types.length) {
+              errEl.textContent = tPair("กรุณาเลือกเอกสารอย่างน้อย 1 ประเภท", "Please select at least 1 document type");
+              return false;
+            }
+            var src = form.querySelector("[name='source']").value || "upload";
+            var fileInp = form.querySelector("[name='scan_file']");
+            var pickedName = fileInp && fileInp.files && fileInp.files[0] ? fileInp.files[0].name : "";
+            return Promise.all(
+              types.map(function (dt) {
+                return j("/api/procurement/documents/scan", {
+                  method: "POST",
+                  body: {
+                    case_kind: isPettyScan ? "petty" : "tender",
+                    case_id: cid,
+                    doc_type: dt,
+                    filename: pickedName ? dt.toUpperCase() + "-" + pickedName : dt.toUpperCase() + "-" + cid + ".pdf",
+                    source: src,
+                  },
+                });
+              })
+            ).then(function () {
+              setMsg(
+                tPair("สแกนเอกสาร (" + types.join(", ").toUpperCase() + ") ของ ", "Scanned (" + types.join(", ").toUpperCase() + ") for ") +
+                  cid +
+                  tPair(" เข้าระบบแล้ว", " into system")
+              );
+              return refresh();
+            });
+          },
+        });
+        return;
+      }
+
+      if (act === "pettyBuy") {
+        var rcDefault = "RC-" + Date.now().toString().slice(-6);
+        openProcModal({
+          title: tPair("บันทึกซื้อเงินสดยืม (PR + TOR ≤ 10,000 บาท)", "Record Petty Cash Purchase (PR + TOR ≤ 10,000 THB)"),
+          subtitle: tPair(
+            "ระบบจะแนบเอกสารสแกน PR + TOR + ใบเสร็จให้อัตโนมัติ และหักยอดเงินสดยืมคงเหลือทันที",
+            "Automatically attaches PR + TOR + Receipt scans and deducts from the petty cash balance."
+          ),
+          submitLabel: tPair("บันทึกซื้อเงินสด", "Record Cash Purchase"),
+          bodyHtml:
+            "<div style='display:grid;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("เรื่อง PR + TOR", "PR + TOR Title") +
+            "</label><input name='title' value='" +
+            esc(tPair("ซื้อวัสดุสิ้นเปลืองด่วน", "Urgent office consumables")) +
+            "' required /></div>" +
+            "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("จำนวนเงิน (THB, ไม่เกิน 10,000)", "Amount (THB, max 10,000)") +
+            "</label><input type='number' name='amount' value='4500' min='1' max='10000' step='1' required /></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("แผนกผู้เบิก", "Department") +
+            "</label><select name='department'>" +
+            ["Admin", "Operations", "IT", "Finance", "Warehouse", "Marketing", "HR"]
+              .map(function (d) { return "<option value='" + d + "'>" + d + "</option>"; })
+              .join("") +
+            "</select></div></div>" +
+            "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("ชื่อร้านค้า / ผู้ขาย", "Vendor / Shop Name") +
+            "</label><input name='vendor_name' value='" +
+            esc(tPair("ร้านค้าเงินสด", "Cash Vendor")) +
+            "' required /></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("เลขที่ใบเสร็จ", "Receipt No.") +
+            "</label><input name='receipt_no' value='" +
+            esc(rcDefault) +
+            "' required /></div></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("สรุป TOR / รายละเอียดสเปก", "TOR / Specification Summary") +
+            "</label><textarea name='tor_summary' rows='2' placeholder='" +
+            esc(tPair("เช่น วัสดุสำนักงานมาตรฐาน พร้อมใบเสร็จรับเงิน", "e.g. Standard office supplies with official receipt")) +
+            "'></textarea></div></div>",
+          onSubmit: function (form, errEl) {
+            var title = (form.querySelector("[name='title']").value || "").trim();
+            var amt = Number(form.querySelector("[name='amount']").value || 0);
+            var dept = form.querySelector("[name='department']").value || "Admin";
+            var ven = (form.querySelector("[name='vendor_name']").value || "").trim() || tPair("ร้านค้าเงินสด", "Cash Vendor");
+            var rc = (form.querySelector("[name='receipt_no']").value || "").trim() || rcDefault;
+            var tor = (form.querySelector("[name='tor_summary']").value || "").trim() || (title + tPair(" ตาม TOR หน่วยงาน", " per department TOR"));
+            if (!title) {
+              errEl.textContent = tPair("กรุณาระบุชื่อรายการ", "Please enter a title");
+              return false;
+            }
+            if (!(amt > 0 && amt <= 10000)) {
+              errEl.textContent = tPair("จำนวนเงินสดยืมต้องอยู่ระหว่าง 1 – 10,000 บาท", "Petty cash amount must be between 1 and 10,000 THB");
+              return false;
+            }
+            return j("/api/procurement/petty-cash/purchase", {
+              method: "POST",
+              body: {
+                title: title,
+                tor_summary: tor,
+                amount: amt,
+                department: dept,
+                vendor_name: ven,
+                receipt_no: rc,
+              },
+            }).then(function (d) {
+              setMsg(
+                tPair("ซื้อเงินสดแล้ว ", "Petty cash purchased ") +
+                  d.id +
+                  " / " +
+                  Number(d.amount || 0).toLocaleString() +
+                  tPair(" THB — คงเหลือรอเคลียร์", " THB — pending clearance")
+              );
+              return refresh();
+            });
+          },
+        });
+        return;
+      }
+
+      if (act === "prMid" || act === "pr") {
+        var isMid = act === "prMid";
+        openProcModal({
+          title: isMid
+            ? tPair("สร้างใบขอซื้อ PR + TOR (งบกลาง 10k–100k)", "Create PR + TOR (Mid Budget 10k–100k)")
+            : tPair("สร้างใบขอซื้อ PR + TOR (งบสูง >100,000)", "Create PR + TOR (High Value >100,000)"),
+          subtitle: isMid
+            ? tPair("สร้าง PR พร้อมเปิดโครงการ Tender อัตโนมัติสำหรับค้นหาราคาตลาดและเชิญ ≥3 ราย", "Creates PR and opens a tender for online market research and ≥3 quotes.")
+            : tPair("สร้าง PR พร้อมเปิดโครงการ Tender อัตโนมัติสำหรับประกาศบอร์ดสาธารณะและ AI พิจารณา", "Creates PR and opens a tender for public board bidding and AI evaluation."),
+          submitLabel: tPair("สร้าง PR & เปิดโครงการ", "Create PR & Tender"),
+          bodyHtml:
+            "<div style='display:grid;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("ชื่อโครงการ / เรื่อง PR + TOR", "PR + TOR Subject") +
+            "</label><input name='subject' value='" +
+            esc(
+              isMid
+                ? tPair("จัดซื้อวัสดุช่วงงบกลาง", "Mid-budget supplies procurement")
+                : tPair("จัดซื้ออุปกรณ์คลัง (งบสูง)", "Warehouse equipment procurement (High)")
+            ) +
+            "' required /></div>" +
+            "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            (isMid ? tPair("งบประมาณ (10,001–100,000 THB)", "Budget (10,001–100,000 THB)") : tPair("งบประมาณ (>100,000 THB)", "Budget (>100,000 THB)")) +
+            "</label><input type='number' name='budget' value='" +
+            (isMid ? "45000" : "250000") +
+            "' min='" +
+            (isMid ? "10001" : "100001") +
+            "' " +
+            (isMid ? "max='100000' " : "") +
+            "step='1' required /></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("จำนวน (Qty)", "Quantity") +
+            "</label><input type='number' name='qty' value='" +
+            (isMid ? "20" : "100") +
+            "' min='1' required /></div></div>" +
+            "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("ประเภทการจัดซื้อ", "Procurement Kind") +
+            "</label><select name='kind'><option value='goods'>" +
+            tPair("สินค้า / วัสดุ (Goods)", "Goods") +
+            "</option><option value='services'>" +
+            tPair("บริการ / จ้างเหมา (Services)", "Services") +
+            "</option></select></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("แผนก", "Department") +
+            "</label><select name='department'>" +
+            ["Operations", "Admin", "IT", "Finance", "Warehouse", "Marketing"]
+              .map(function (d) { return "<option value='" + d + "'>" + d + "</option>"; })
+              .join("") +
+            "</select></div></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("ข้อกำหนด TOR (ทีละบรรทัด)", "TOR Requirements (one per line)") +
+            "</label><textarea name='tor_text' rows='3'>" +
+            esc(
+              isMid
+                ? tPair("คุณภาพมาตรฐาน\nส่งมอบภายใน 7 วัน", "Standard quality\nDelivery within 7 days")
+                : tPair("รับประกัน 12 เดือน\nส่งมอบภายใน 14 วัน\nมีเอกสารรับรองคุณภาพ", "12-month warranty\n14-day delivery\nQuality certification required")
+            ) +
+            "</textarea></div></div>",
+          onSubmit: function (form, errEl) {
+            var subj = (form.querySelector("[name='subject']").value || "").trim();
+            var bdg = Number(form.querySelector("[name='budget']").value || 0);
+            var qty = Number(form.querySelector("[name='qty']").value || 1);
+            var kind = form.querySelector("[name='kind']").value || "goods";
+            var dept = form.querySelector("[name='department']").value || "Operations";
+            var torTxt = (form.querySelector("[name='tor_text']").value || "").trim();
+            if (!subj) {
+              errEl.textContent = tPair("กรุณาระบุชื่อโครงการ", "Please enter a subject");
+              return false;
+            }
+            if (isMid && (bdg <= 10000 || bdg > 100000)) {
+              errEl.textContent = tPair("งบกลางต้องอยู่ระหว่าง 10,001 – 100,000 บาท", "Mid budget must be between 10,001 and 100,000 THB");
+              return false;
+            }
+            if (!isMid && bdg <= 100000) {
+              errEl.textContent = tPair("งบสูงต้องมากกว่า 100,000 บาท", "High budget must exceed 100,000 THB");
+              return false;
+            }
+            return j("/api/procurement/pr", {
+              method: "POST",
+              body: {
+                subject: subj,
+                budget: bdg,
+                qty: qty,
+                kind: kind,
+                create_tender: true,
+                tor_summary: subj + tPair(" ตามสเปกหน่วยงาน", " per department spec"),
+                tor_text: torTxt || subj,
+                department: dept,
+              },
+            }).then(function (d) {
+              if (d.tender_id) tenderId = d.tender_id;
+              setMsg(
+                tPair("สร้าง PR ", "Created PR ") +
+                  d.id +
+                  (d.tender_id ? " + tender " + d.tender_id : "")
+              );
+              return refresh();
+            });
+          },
+        });
+        return;
+      }
+
+      if (act === "register") {
+        openProcModal({
+          title: tPair("ลงทะเบียนผู้ประกอบการใหม่ (Vendor Registry)", "Register New Vendor"),
+          subtitle: tPair(
+            "เพิ่มผู้ขายเข้าสู่ทะเบียนกลางเพื่อรับเชิญเสนอราคาและเข้าร่วมบอร์ดประมูล",
+            "Add a vendor to the central registry for quote invitations and public tenders."
+          ),
+          submitLabel: tPair("ลงทะเบียนผู้ขาย", "Register Vendor"),
+          bodyHtml:
+            "<div style='display:grid;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("ชื่อบริษัท / ผู้ประกอบการ", "Vendor / Company Name") +
+            "</label><input name='name' value='Demo Vendor Co., Ltd.' required /></div>" +
+            "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.65rem'>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("เลขประจำตัวผู้เสียภาษี (Tax ID)", "Tax ID") +
+            "</label><input name='tax_id' value='0105559999999' required /></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("อีเมลติดต่อ", "Contact Email") +
+            "</label><input type='email' name='email' value='sales@demo-vendor.local' required /></div></div>" +
+            "<div><label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:4px'>" +
+            tPair("หมวดสินค้า / บริการ", "Category") +
+            "</label><select name='category'>" +
+            "<option value='goods'>" + tPair("สินค้า / วัสดุ (Goods)", "Goods") + "</option>" +
+            "<option value='services'>" + tPair("บริการ / จ้างเหมา (Services)", "Services") + "</option>" +
+            "<option value='both'>" + tPair("ทั้งสินค้าและบริการ", "Goods & Services") + "</option>" +
+            "</select></div></div>",
+          onSubmit: function (form, errEl) {
+            var vname = (form.querySelector("[name='name']").value || "").trim();
+            var tid = (form.querySelector("[name='tax_id']").value || "").trim();
+            var vem = (form.querySelector("[name='email']").value || "").trim();
+            var cat = form.querySelector("[name='category']").value || "goods";
+            if (!vname) {
+              errEl.textContent = tPair("กรุณาระบุชื่อผู้ประกอบการ", "Please enter vendor name");
+              return false;
+            }
+            var cats = cat === "both" ? ["goods", "services"] : [cat];
+            return j("/api/procurement/vendors", {
+              method: "POST",
+              body: { name: vname, tax_id: tid, email: vem, categories: cats },
+            }).then(function (d) {
+              setMsg(tPair("ลงทะเบียนผู้ขายแล้ว: ", "Registered vendor: ") + vname + " (" + d.id + ")");
+              return refresh();
+            });
+          },
+        });
+        return;
+      }
+
       setMsg(tPair("กำลังทำ: ", "Running: ") + act + "…");
       var p = Promise.resolve();
       if (act === "refresh")
         p = refresh().then(function () {
           setMsg(tPair("อัปเดตแล้ว", "Refreshed"));
         });
-      else if (act === "scanPetty") {
-        var caseId =
-          prompt(
-            tPair(
-              "รหัสรายการเงินสด (เช่น petty-101) หรือเว้นว่างให้สร้างใหม่ตอนซื้อ",
-              "Petty cash case ID (e.g. petty-101)"
-            ),
-            "petty-101"
-          ) || "petty-101";
-        p = Promise.all(
-          ["pr", "tor", "receipt"].map(function (dt) {
-            return j("/api/procurement/documents/scan", {
-              method: "POST",
-              body: {
-                case_kind: "petty",
-                case_id: caseId,
-                doc_type: dt,
-                filename: dt.toUpperCase() + "-" + caseId + ".pdf",
-                source: "upload",
-              },
-            });
-          })
-        ).then(function () {
-          setMsg(
-            tPair("สแกน PR+TOR+ใบเสร็จของ ", "Scanned PR + TOR + receipt for ") +
-              caseId +
-              tPair(" เข้าระบบแล้ว", " into system")
-          );
-          return refresh();
-        });
-      } else if (act === "scanTender") {
-        if (!tenderId) return setMsg(tPair("ยังไม่มี tender", "No tender selected"));
-        p = Promise.all(
-          ["pr", "tor"].map(function (dt) {
-            return j("/api/procurement/documents/scan", {
-              method: "POST",
-              body: {
-                case_kind: "tender",
-                case_id: tenderId,
-                doc_type: dt,
-                filename: dt.toUpperCase() + "-" + tenderId + ".pdf",
-                source: "upload",
-              },
-            });
-          })
-        ).then(function () {
-          setMsg(
-            tPair("สแกน PR+TOR ของ ", "Scanned PR + TOR for ") +
-              tenderId +
-              tPair(" เข้าระบบแล้ว", " into system")
-          );
-          return refresh();
-        });
-      } else if (act === "sendPhys") {
+      else if (act === "sendPhys") {
         p = j("/api/procurement/documents").then(function (docs) {
           var pending = docs.pending_physical_items || [];
           if (!pending.length)
@@ -4308,34 +4695,6 @@
             );
             return refresh();
           });
-        });
-      } else if (act === "pettyBuy") {
-        var title = prompt(
-          tPair("เรื่อง PR + TOR (ซื้อเงินสด)", "PR + TOR Title (Petty Cash Purchase)"),
-          tPair("ซื้อวัสดุสิ้นเปลืองด่วน", "Urgent office consumables")
-        );
-        if (!title) return setMsg(tPair("ยกเลิก", "Cancelled"));
-        var amt = prompt(tPair("จำนวนเงิน (ไม่เกิน 10,000)", "Amount (max 10,000 THB)"), "4500");
-        if (!amt) return setMsg(tPair("ยกเลิก", "Cancelled"));
-        p = j("/api/procurement/petty-cash/purchase", {
-          method: "POST",
-          body: {
-            title: title,
-            tor_summary: title + tPair(" ตาม TOR หน่วยงาน", " per department TOR"),
-            amount: Number(amt),
-            department: "Admin",
-            vendor_name: tPair("ร้านค้าเงินสด", "Cash Vendor"),
-            receipt_no: "RC-" + Date.now().toString().slice(-6),
-          },
-        }).then(function (d) {
-          setMsg(
-            tPair("ซื้อเงินสดแล้ว ", "Petty cash purchased ") +
-              d.id +
-              " / " +
-              d.amount +
-              tPair(" THB — คงเหลือรอเคลียร์", " THB — pending clearance")
-          );
-          return refresh();
         });
       } else if (act === "pettyClear") {
         p = j("/api/procurement/petty-cash/clearance", {
@@ -4384,33 +4743,6 @@
           );
           return refresh();
         });
-      } else if (act === "prMid") {
-        var titleM = prompt(
-          tPair("เรื่อง PR + TOR (งบกลาง)", "PR + TOR Title (Mid Budget)"),
-          tPair("จัดซื้อวัสดุช่วงงบกลาง", "Mid-budget supplies procurement")
-        );
-        if (!titleM) return setMsg(tPair("ยกเลิก", "Cancelled"));
-        p = j("/api/procurement/pr", {
-          method: "POST",
-          body: {
-            subject: titleM,
-            budget: 45000,
-            qty: 20,
-            kind: "goods",
-            create_tender: true,
-            tor_summary: titleM + tPair(" ตามสเปกหน่วยงาน", " per department spec"),
-            tor_text: tPair("คุณภาพมาตรฐาน\nส่งมอบ 7 วัน", "Standard quality\nDelivery within 7 days"),
-            department: "Admin",
-          },
-        }).then(function (d) {
-          if (d.tender_id) tenderId = d.tender_id;
-          setMsg(
-            tPair("สร้าง PR ", "Created PR ") +
-              d.id +
-              (d.tender_id ? " + tender " + d.tender_id : "")
-          );
-          return refresh();
-        });
       } else if (act === "market") {
         p = j("/api/procurement/tenders/" + encodeURIComponent(tenderId) + "/market-research", {
           method: "POST",
@@ -4424,46 +4756,6 @@
               " / max " +
               d.market_max +
               ")"
-          );
-          return refresh();
-        });
-      } else if (act === "register") {
-        var name = prompt(tPair("ชื่อผู้ประกอบการ", "Vendor Name"), "Demo Vendor Co., Ltd.");
-        if (!name) return setMsg(tPair("ยกเลิก", "Cancelled"));
-        p = j("/api/procurement/vendors", {
-          method: "POST",
-          body: { name: name, tax_id: "0105559999999", email: "v@demo.local", categories: ["goods"] },
-        }).then(function (d) {
-          setMsg(tPair("ลงทะเบียนแล้ว: ", "Registered vendor: ") + d.id);
-          return refresh();
-        });
-      } else if (act === "pr") {
-        var titleH = prompt(
-          tPair("เรื่อง PR + TOR", "PR + TOR Title"),
-          tPair("จัดซื้ออุปกรณ์คลัง (งบสูง)", "Warehouse equipment procurement (High)")
-        );
-        if (!titleH) return setMsg(tPair("ยกเลิก", "Cancelled"));
-        p = j("/api/procurement/pr", {
-          method: "POST",
-          body: {
-            subject: titleH,
-            budget: 250000,
-            qty: 100,
-            kind: "goods",
-            create_tender: true,
-            tor_summary: titleH + tPair(" ตามสเปกหน่วยงาน", " per department spec"),
-            tor_text: tPair(
-              "รับประกัน 12 เดือน\nส่งมอบ 14 วัน\nมีเอกสารรับรองคุณภาพ",
-              "12-month warranty\n14-day delivery\nQuality certification required"
-            ),
-            department: "Operations",
-          },
-        }).then(function (d) {
-          if (d.tender_id) tenderId = d.tender_id;
-          setMsg(
-            tPair("สร้าง PR ", "Created PR ") +
-              d.id +
-              (d.tender_id ? " + tender " + d.tender_id : "")
           );
           return refresh();
         });
