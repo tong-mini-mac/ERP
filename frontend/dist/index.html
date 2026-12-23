@@ -134,6 +134,7 @@
               .then(function (d) {
                 if (d && d.access_token) {
                   localStorage.setItem(TOKEN_KEY, d.access_token);
+                  if (d.email) localStorage.setItem("erp_trial_email", d.email);
                 }
               })
               .catch(function () {});
@@ -151,7 +152,7 @@
       crossorigin
       href="/assets/index-erpdemo-v3-20260906181500.css"
     />
-    <script src="/assets/erp-demo-ux-enhance.js?v=i18n-20261223d" defer></script>
+    <script src="/assets/erp-demo-ux-enhance.js?v=auth-sql-geo-20261223" defer></script>
   </head>
   <body>
     <div id="root"></div>

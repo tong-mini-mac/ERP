@@ -35,11 +35,17 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, Field
 
-from erp import demo_seed as seed
+from erp import demo_seed as _base_seed
 from erp import accounting_docs_demo as ac_docs
+from erp import country_rules as cr
 from erp import gl_posting
 from erp import payroll_th
 from erp import procurement_flow as proc_flow
+from erp import workspace_ctx
+from erp.sql_store import POLICY_VERSION, STORE, TERMS_VERSION
+
+# Per-email SQL-backed workspace proxy (transparently scopes all seed.* reads/writes per request email)
+seed = workspace_ctx.SeedProxy(_base_seed)
 
 JWT_SECRET = os.getenv("JWT_SECRET", "erp-demo-dev-secret-change-me-32chars")
 JWT_ALG = "HS256"
@@ -103,6 +109,38 @@ class RegisterBody(BaseModel):
 
 class PlatformSsoBody(BaseModel):
     token: str = Field(min_length=10)
+
+
+class EmailTrialLoginBody(BaseModel):
+    email: EmailStr
+    full_name: str = ""
+    company_name: str = ""
+    country_code: str | None = None
+    tz: str | None = None
+    language: str = "th"
+    accept_pdpa: bool = False
+    accept_tos: bool = False
+
+
+def _decode_email_from_auth(authorization: str | None) -> str | None:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1].strip()
+    if not token or token == "open-demo-sandbox":
+        return None
+    try:
+        data = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
+        em = str(data.get("sub") or "").strip().lower()
+        return em if "@" in em else None
+    except jwt.PyJWTError:
+        return None
+
+
+def _active_country_code() -> str:
+    ws = workspace_ctx.current_workspace()
+    if ws and ws.get("COUNTRY_CODE"):
+        return cr.normalize_country(ws.get("COUNTRY_CODE"))
+    return cr.DEFAULT_COUNTRY
 
 
 def _b64url_decode(value: str) -> bytes:
@@ -184,17 +222,27 @@ def _default_demo_user() -> dict[str, Any]:
 
 
 def current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    if authorization and authorization.lower().startswith("bearer "):
-        token = authorization.split(" ", 1)[1].strip()
-        try:
-            data = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
-            email = str(data.get("sub") or "")
-            user = seed.USERS.get(email)
-            if user:
-                return user
-        except jwt.PyJWTError:
-            if not DEMO_OPEN_ACCESS:
-                raise HTTPException(status_code=401, detail="Invalid token")
+    email = _decode_email_from_auth(authorization)
+    if email:
+        acct = STORE.get_account(email)
+        if acct:
+            return {
+                "email": acct["email"],
+                "full_name": acct.get("full_name") or email.split("@")[0],
+                "shop_name": acct.get("company_name") or "ERP Sandbox",
+                "role": "owner",
+                "country_code": acct.get("country_code") or "TH",
+            }
+        user = seed.USERS.get(email)
+        if user:
+            return user
+        return {
+            "email": email,
+            "full_name": email.split("@")[0],
+            "shop_name": "ERP Sandbox",
+            "role": "owner",
+            "country_code": _active_country_code(),
+        }
     if DEMO_OPEN_ACCESS:
         return _default_demo_user()
     raise HTTPException(status_code=401, detail="Not authenticated")
@@ -232,6 +280,26 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def workspace_sql_middleware(request: Request, call_next: Any) -> Any:
+    path = request.url.path or ""
+    if not path.startswith("/api/"):
+        return await call_next(request)
+    email = _decode_email_from_auth(request.headers.get("authorization")) or seed.DEMO_EMAIL
+    tokens = workspace_ctx.bind_request_workspace(email)
+    try:
+        response = await call_next(request)
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and response.status_code < 400
+            and not path.startswith(("/api/auth/", "/api/account/reset-workspace", "/api/demo/reset"))
+        ):
+            workspace_ctx.persist_workspace(email)
+        return response
+    finally:
+        workspace_ctx.unbind_request_workspace(tokens)
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {
@@ -245,20 +313,228 @@ def health() -> dict[str, Any]:
         "open_demo_access": DEMO_OPEN_ACCESS,
         "accept_platform_sso": ACCEPT_PLATFORM_SSO,
         "synth_data_only": True,
+        "sql_store": STORE.stats(),
+        "countries_supported": len(cr.COUNTRIES),
         "seed": {
             "skus": len(seed.SKUS),
             "employees": len(seed.EMPLOYEES),
             "invoices": len(getattr(seed, "INVOICES", [])),
             "customers": len(getattr(seed, "CUSTOMERS", [])),
-            "ingredients": len(getattr(seed, "INGREDIENTS", [])),
-            "menus": len(getattr(seed, "MENUS", [])),
             "document_scans": len(getattr(seed, "DOCUMENT_SCANS", [])),
             "gl_entries": len(getattr(seed, "GL_ENTRIES", [])),
         },
         "note": (
-            "ThaiTrade Solutions open portfolio sandbox; "
-            "no login required; synthetic data only; not linked to ATLAS"
+            "Universal ERP sandbox with email PDPA/ToS login, per-email SQL persistence, "
+            "and 9-country accounting & labor law localization; synthetic data only; not linked to ATLAS"
         ),
+    }
+
+
+@app.get("/api/legal/policies")
+def legal_policies() -> dict[str, Any]:
+    return {
+        "policy_version": POLICY_VERSION,
+        "terms_version": TERMS_VERSION,
+        "pdpa": {
+            "title_th": "นโยบายคุ้มครองข้อมูลส่วนบุคคล (PDPA)",
+            "title_en": "Personal Data Protection Policy (PDPA)",
+            "summary_th": (
+                "ระบบ Universal ERP Demo จัดเก็บเฉพาะอีเมล ชื่อ-นามสกุล ข้อมูลบริษัทจำลอง "
+                "ประเทศที่ใช้งาน และข้อมูลที่คุณสร้างระหว่างทดลองใช้ในฐานข้อมูล SQL "
+                "เพื่อให้คุณสามารถกลับมาใช้งานต่อด้วยอีเมลเดิมได้ ข้อมูลนี้ใช้เพื่อการทดลองใช้งานเท่านั้น "
+                "จะไม่ถูกขายหรือเปิดเผยแก่บุคคลภายนอก และคุณสามารถรีเซ็ตข้อมูลในบัญชีทดลองของคุณได้ทุกเมื่อ"
+            ),
+            "summary_en": (
+                "Universal ERP Demo stores only your email, optional display/company profile, "
+                "selected country, and the sandbox records you create in our SQL database so you can "
+                "resume your trial anytime with the same email. Data is used strictly for trial evaluation, "
+                "never sold to third parties, and you may reset your sandbox workspace at any time."
+            ),
+        },
+        "terms": {
+            "title_th": "ข้อกำหนดและเงื่อนไขการใช้งาน (Terms of Service)",
+            "title_en": "Terms of Service",
+            "summary_th": (
+                "1) ระบบนี้เป็นสภาพแวดล้อมทดลองใช้ (Sandbox) แยกขาดจากระบบ Production อย่างสมบูรณ์ "
+                "2) การคำนวณภาษี บัญชี และกฎหมายแรงงานตามประเทศเป็นค่าประมาณการเพื่อการสาธิต "
+                "ไม่ถือเป็นคำปรึกษาทางกฎหมายหรือเอกสารยื่นภาษีจริง "
+                "3) ผู้ใช้งานตกลงไม่กรอกข้อมูลความลับจริงหรือข้อมูลที่ละเมิดกฎหมายลงในระบบทดลองนี้"
+            ),
+            "summary_en": (
+                "1) This service is an isolated trial sandbox separate from any production ERP. "
+                "2) Country-localized tax, accounting, and labor-law payroll calculations are "
+                "demonstration estimates and do not constitute formal legal or tax filing advice. "
+                "3) Users agree not to enter sensitive production secrets or unlawful content."
+            ),
+        },
+    }
+
+
+@app.get("/api/geo/detect")
+def geo_detect(request: Request, tz: str | None = None) -> dict[str, Any]:
+    client_ip = request.client.host if request.client else None
+    cc, source = cr.detect_country(
+        headers=request.headers,
+        client_ip=client_ip,
+        tz_hint=tz,
+    )
+    return {
+        "country_code": cc,
+        "detected_source": source,
+        "country": cr.get_country(cc),
+        "supported_countries": cr.list_countries(),
+    }
+
+
+@app.get("/api/countries")
+def api_countries() -> dict[str, Any]:
+    return {"items": cr.list_countries(), "default": cr.DEFAULT_COUNTRY}
+
+
+@app.post("/api/auth/email-login")
+def email_trial_login(body: EmailTrialLoginBody, request: Request) -> dict[str, Any]:
+    """Passwordless trial sign-in requiring PDPA + Terms consent, persisted in SQL."""
+    if not body.accept_pdpa or not body.accept_tos:
+        raise HTTPException(
+            status_code=400,
+            detail="pdpa_and_tos_required",
+        )
+    email = str(body.email).strip().lower()
+    existing = STORE.get_account(email)
+    client_ip = request.client.host if request.client else None
+
+    if body.country_code and body.country_code.strip().upper() in cr.COUNTRIES:
+        cc = body.country_code.strip().upper()
+        src = "user_selected"
+    elif existing and existing.get("country_code") in cr.COUNTRIES:
+        cc = existing["country_code"]
+        src = existing.get("country_source") or "saved"
+    else:
+        cc, src = cr.detect_country(
+            headers=request.headers,
+            client_ip=client_ip,
+            tz_hint=body.tz,
+        )
+
+    account, returning = STORE.upsert_account(
+        email=email,
+        full_name=body.full_name,
+        company_name=body.company_name,
+        country_code=cc,
+        country_source=src,
+        language=body.language or ("th" if cc == "TH" else "en"),
+        pdpa_accepted=True,
+        tos_accepted=True,
+        user_agent=request.headers.get("user-agent") or "",
+        record_consent=True,
+    )
+
+    ws = workspace_ctx.get_or_create_workspace(email, country_code=account["country_code"], account=account)
+    # If user explicitly picked a different country at login or updated company/name, apply & save
+    if (
+        (body.country_code and ws.get("COUNTRY_CODE") != account["country_code"])
+        or body.company_name.strip()
+        or not returning
+    ):
+        workspace_ctx.apply_country_and_profile(ws, country_code=account["country_code"], account=account)
+        workspace_ctx.persist_workspace(email)
+
+    return {
+        "access_token": create_token(email),
+        "token_type": "bearer",
+        "returning_user": returning,
+        "account": account,
+        "country": cr.get_country(account["country_code"]),
+        "sql_engine": STORE.engine,
+    }
+
+
+@app.get("/api/account/profile")
+def account_profile_get(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    email = user["email"].strip().lower()
+    account = STORE.get_account(email)
+    ws = workspace_ctx.get_or_create_workspace(email)
+    cc = cr.normalize_country((account or {}).get("country_code") or ws.get("COUNTRY_CODE") or "TH")
+    if not account:
+        account = {
+            "email": email,
+            "full_name": user.get("full_name") or email.split("@")[0],
+            "company_name": ws.get("COMPANY", {}).get("legal_name") or "ThaiTrade Solutions Co., Ltd.",
+            "tax_id": ws.get("COMPANY", {}).get("tax_id") or "",
+            "address": ws.get("COMPANY", {}).get("address") or "",
+            "phone": ws.get("COMPANY", {}).get("phone") or "",
+            "country_code": cc,
+            "country_source": "default",
+            "language": "th" if cc == "TH" else "en",
+            "pdpa_accepted": False,
+            "tos_accepted": False,
+            "policy_version": POLICY_VERSION,
+        }
+    return {
+        "account": account,
+        "country": cr.get_country(cc),
+        "supported_countries": cr.list_countries(),
+        "sql_engine": STORE.engine,
+        "workspace_saved_at": ws.get("_saved_at"),
+    }
+
+
+@app.put("/api/account/profile")
+async def account_profile_update(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="invalid_body")
+    email = user["email"].strip().lower()
+    existing = STORE.get_account(email)
+    cc = cr.normalize_country(body.get("country_code") or (existing or {}).get("country_code") or _active_country_code())
+    if not existing:
+        account, _ = STORE.upsert_account(
+            email=email,
+            full_name=str(body.get("full_name") or user.get("full_name") or ""),
+            company_name=str(body.get("company_name") or ""),
+            tax_id=str(body.get("tax_id") or ""),
+            address=str(body.get("address") or ""),
+            phone=str(body.get("phone") or ""),
+            country_code=cc,
+            country_source="manual",
+            language=str(body.get("language") or "th"),
+            pdpa_accepted=True,
+            tos_accepted=True,
+        )
+    else:
+        account = STORE.update_profile(
+            email,
+            {
+                **body,
+                "country_code": cc,
+                "country_source": "manual" if body.get("country_code") else existing.get("country_source"),
+            },
+        )
+        assert account is not None
+
+    ws = workspace_ctx.get_or_create_workspace(email, country_code=cc, account=account)
+    workspace_ctx.apply_country_and_profile(ws, country_code=cc, account=account)
+    saved_at = workspace_ctx.persist_workspace(email)
+    return {
+        "ok": True,
+        "account": account,
+        "country": cr.get_country(cc),
+        "sql_engine": STORE.engine,
+        "workspace_saved_at": saved_at,
+    }
+
+
+@app.post("/api/account/reset-workspace")
+def account_reset_workspace(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    email = user["email"].strip().lower()
+    ws = workspace_ctx.reset_user_workspace(email)
+    return {
+        "ok": True,
+        "email": email,
+        "country_code": ws.get("COUNTRY_CODE"),
+        "workspace_saved_at": ws.get("_saved_at"),
     }
 
 
@@ -410,11 +686,15 @@ def stock_warehouses(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any
 
 @app.get("/api/stock/settings/shop")
 def stock_shop(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    cc = _active_country_code()
+    c = cr.get_country(cc)
     return {
         "name": seed.TENANT["name"],
-        "country_code": "TH",
-        "currency": "THB",
-        "timezone": "Asia/Bangkok",
+        "country_code": cc,
+        "currency": c["currency"],
+        "tax_name": c["accounting"]["tax_name"],
+        "tax_rate": c["accounting"]["tax_rate"],
+        "timezone": "Asia/Bangkok" if cc == "TH" else "UTC",
     }
 
 
@@ -465,9 +745,47 @@ def hr_employees(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return {"items": items}
 
 
+@app.post("/api/hr-platform/employees")
+async def hr_create_employee(
+    request: Request, _: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    cc = _active_country_code()
+    c = cr.get_country(cc)
+    fx = float(c.get("fx_from_thb") or 1.0)
+    sal = float(body.get("salary") or body.get("base_salary") or 30000)
+    idx = len(seed.EMPLOYEES) + 1
+    emp = {
+        "id": f"emp-{uuid.uuid4().hex[:6]}",
+        "code": body.get("code") or f"E{idx:03d}",
+        "full_name": body.get("full_name") or body.get("name") or f"Employee #{idx}",
+        "name": body.get("name") or body.get("full_name") or f"Employee #{idx}",
+        "department": body.get("department") or "Operations",
+        "position": body.get("position") or "Staff",
+        "employment_type": str(body.get("employment_type") or "full-time").replace("_", "-"),
+        "salary": sal,
+        "salary_thb": round(sal / fx, 2) if fx else sal,
+        "currency": c["currency"],
+        "start_date": body.get("start_date") or date.today().isoformat(),
+        "status": "active",
+    }
+    seed.EMPLOYEES.insert(0, emp)
+    seed.LEAVE_BALANCES = payroll_th.leave_balances(
+        seed.EMPLOYEES, seed.LEAVE_REQUESTS, country_code=cc
+    )
+    return emp
+
+
 @app.get("/api/hr-platform/dashboard")
 def hr_dashboard(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return seed.HR_DASHBOARD
+    cc = _active_country_code()
+    c = cr.get_country(cc)
+    dash = dict(seed.HR_DASHBOARD)
+    dash["headcount"] = len(seed.EMPLOYEES)
+    dash["country"] = cc
+    dash["currency"] = c["currency"]
+    dash["labor_law"] = c["labor"]["law_name"]
+    return dash
 
 
 @app.get("/api/hr-platform/leave")
@@ -480,12 +798,22 @@ def hr_leave_balances(
     employee_id: str | None = None,
     _: dict[str, Any] = Depends(current_user),
 ) -> dict[str, Any]:
+    cc = _active_country_code()
+    c = cr.get_country(cc)
     items = list(getattr(seed, "LEAVE_BALANCES", []))
-    if not items:
-        items = payroll_th.leave_balances(seed.EMPLOYEES, seed.LEAVE_REQUESTS)
+    if not items or (items and items[0].get("country") != cc):
+        items = payroll_th.leave_balances(seed.EMPLOYEES, seed.LEAVE_REQUESTS, country_code=cc)
+        seed.LEAVE_BALANCES = items
     if employee_id:
         items = [x for x in items if x.get("employee_id") == employee_id]
-    return {"items": items, "year": 2026, "entitlements": payroll_th.LEAVE_ENTITLEMENTS}
+    return {
+        "items": items,
+        "year": 2026,
+        "country": cc,
+        "labor_law": c["labor"]["law_name"],
+        "labor_law_th": c["labor"]["law_name_th"],
+        "entitlements": payroll_th.leave_entitlements_for(cc),
+    }
 
 
 @app.get("/api/hr-platform/leave/pending")
@@ -568,7 +896,7 @@ def hr_payslip(
 async def hr_payroll_run(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
-    """Recalculate a period with TH SSO + WHT + attendance deductions."""
+    """Recalculate a period using the active user's country labor law & tax rules."""
     body: dict[str, Any] = {}
     try:
         raw = await request.json()
@@ -577,14 +905,15 @@ async def hr_payroll_run(
     except Exception:
         body = {}
     period = str(body.get("period") or "2026-09")
+    cc = cr.normalize_country(body.get("country_code") or _active_country_code())
     run = payroll_th.build_payroll_run(
         list(seed.EMPLOYEES),
         period=period,
         status="calculated",
         attendance=list(getattr(seed, "ATTENDANCE", [])),
         run_id=f"pay-{period}",
+        country_code=cc,
     )
-    # Upsert into in-memory payroll runs
     replaced = False
     for i, existing in enumerate(seed.PAYROLL_RUNS):
         if existing.get("id") == run["id"] or existing.get("period") == period:
@@ -593,18 +922,21 @@ async def hr_payroll_run(
             break
     if not replaced:
         seed.PAYROLL_RUNS.append(run)
-    # Refresh leave balances while we're here
     seed.LEAVE_BALANCES = payroll_th.leave_balances(
-        seed.EMPLOYEES, seed.LEAVE_REQUESTS
+        seed.EMPLOYEES, seed.LEAVE_REQUESTS, country_code=cc
     )
     return {
         "ok": True,
         "id": run["id"],
         "status": run["status"],
         "period": period,
+        "country": cc,
+        "currency": run["currency"],
+        "labor_law": run["labor_law"],
         "total_gross": run["total_gross"],
         "total_net": run["total_net"],
         "total_sso_employee": run["total_sso_employee"],
+        "total_sso_employer": run["total_sso_employer"],
         "total_withholding_tax": run["total_withholding_tax"],
         "total_attendance_deduction": run["total_attendance_deduction"],
         "employee_count": run["employee_count"],
@@ -652,23 +984,29 @@ async def hr_clock_out(
 
 @app.get("/api/finance/countries")
 def finance_countries(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return seed.FINANCE_COUNTRIES
+    return cr.list_countries()
 
 
 @app.get("/api/finance/plan")
 def finance_plan(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"plan_tier": seed.TENANT["plan_tier"], "country_code": "TH", "currency": "THB"}
+    cc = _active_country_code()
+    c = cr.get_country(cc)
+    return {
+        "plan_tier": seed.TENANT["plan_tier"],
+        "country_code": cc,
+        "country_name": c["name"],
+        "currency": c["currency"],
+        "accounting_standard": c["accounting"]["standard"],
+        "tax_name": c["accounting"]["tax_name"],
+        "tax_rate": c["accounting"]["tax_rate"],
+        "tax_filing_form": c["accounting"]["tax_filing_form"],
+        "tax_authority": c["accounting"]["tax_authority"],
+    }
 
 
 @app.get("/api/finance/payroll-journal-template")
 def finance_payroll_template(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {
-        "country": "TH",
-        "lines": [
-            {"account": "5100", "name": "Salary expense", "side": "debit"},
-            {"account": "2100", "name": "Accrued payroll", "side": "credit"},
-        ],
-    }
+    return cr.payroll_journal_template(_active_country_code())
 
 
 @app.get("/api/finance/demo/production-flow")
@@ -1966,24 +2304,30 @@ def finance_accounts(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any
 async def finance_create_invoice(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
-    """Create invoice and auto-post issue journal (Dr AR / Cr Revenue + VAT)."""
+    """Create invoice and auto-post issue journal using active country's tax & currency."""
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="invalid_body")
+    cc = _active_country_code()
+    c = cr.get_country(cc)
+    tax_rate = float(c["accounting"]["tax_rate"])
+    tax_name = c["accounting"]["tax_name"]
+    currency = c["currency"]
+    fx = float(c.get("fx_from_thb") or 1.0)
     n = len(seed.INVOICES) + 1
     inv_id = f"inv-{n:03d}"
     while any(i.get("id") == inv_id for i in seed.INVOICES):
         n += 1
         inv_id = f"inv-{n:03d}"
     subtotal = float(body.get("subtotal") or body.get("amount") or 0)
-    vat = float(body.get("vat") if body.get("vat") is not None else round(subtotal * 0.07, 2))
+    vat = float(body.get("vat") if body.get("vat") is not None else round(subtotal * tax_rate, 2))
     total = float(body.get("total") if body.get("total") is not None else round(subtotal + vat, 2))
     today = body.get("issue_date") or date.today().isoformat()
     customer_name = body.get("customer_name") or "Walk-in customer"
     invoice = {
         "id": inv_id,
-        "number": body.get("number") or f"INV-TT-2026-{n:03d}",
-        "title": body.get("number") or f"INV-TT-2026-{n:03d}",
+        "number": body.get("number") or f"INV-{cc}-2026-{n:03d}",
+        "title": body.get("number") or f"INV-{cc}-2026-{n:03d}",
         "type": "tax_invoice",
         "customer_id": body.get("customer_id") or "",
         "customer_name": customer_name,
@@ -1991,9 +2335,12 @@ async def finance_create_invoice(
         "due_date": body.get("due_date") or today,
         "status": "pending",
         "subtotal": subtotal,
+        "subtotal_thb": round(subtotal / fx, 2) if fx else subtotal,
         "vat": vat,
+        "tax_name": tax_name,
+        "tax_rate": tax_rate,
         "total": total,
-        "currency": "THB",
+        "currency": currency,
         "days_overdue": 0,
     }
     seed.INVOICES.append(invoice)
@@ -2311,8 +2658,33 @@ def _reset_enterprise_and_workflow_state() -> None:
     WORKFLOW_DEFINITIONS[:] = _default_workflow_definitions()
 
 
+def _enterprise_rules() -> list[dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    return ws["ENTERPRISE_RULES"] if ws is not None and "ENTERPRISE_RULES" in ws else ENTERPRISE_RULES
+
+
+def _custom_field_defs() -> list[dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    return ws["CUSTOM_FIELD_DEFS"] if ws is not None and "CUSTOM_FIELD_DEFS" in ws else CUSTOM_FIELD_DEFS
+
+
+def _custom_field_values() -> dict[str, dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    return ws["CUSTOM_FIELD_VALUES"] if ws is not None and "CUSTOM_FIELD_VALUES" in ws else CUSTOM_FIELD_VALUES
+
+
+def _audit_events() -> list[dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    return ws["AUDIT_EVENTS"] if ws is not None and "AUDIT_EVENTS" in ws else AUDIT_EVENTS
+
+
+def _workflow_definitions() -> list[dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    return ws["WORKFLOW_DEFINITIONS"] if ws is not None and "WORKFLOW_DEFINITIONS" in ws else WORKFLOW_DEFINITIONS
+
+
 def _append_audit(action: str, actor: str, resource: str, detail: str) -> None:
-    AUDIT_EVENTS.insert(
+    _audit_events().insert(
         0,
         {
             "id": f"aud-{uuid.uuid4().hex[:6]}",
@@ -2798,7 +3170,7 @@ def enterprise_sso(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
 
 @app.get("/api/enterprise/rules")
 def enterprise_rules(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return ENTERPRISE_RULES
+    return _enterprise_rules()
 
 
 @app.post("/api/enterprise/rules")
@@ -2814,7 +3186,7 @@ async def enterprise_create_rule(
         "conditions": body.get("conditions") or {},
         "actions": body.get("actions") or [],
     }
-    ENTERPRISE_RULES.insert(0, rule)
+    _enterprise_rules().insert(0, rule)
     _append_audit("enterprise.rule.created", user["email"], rule["id"], rule["name"])
     return rule
 
@@ -2824,9 +3196,10 @@ def enterprise_cf(
     entity_type: str | None = None,
     _: dict[str, Any] = Depends(current_user),
 ) -> list[dict[str, Any]]:
+    defs = _custom_field_defs()
     if entity_type:
-        return [d for d in CUSTOM_FIELD_DEFS if d.get("entity_type") == entity_type]
-    return CUSTOM_FIELD_DEFS
+        return [d for d in defs if d.get("entity_type") == entity_type]
+    return defs
 
 
 @app.post("/api/enterprise/custom-fields/definitions")
@@ -2834,15 +3207,16 @@ async def enterprise_create_cf(
     request: Request, user: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     body = await request.json()
+    defs = _custom_field_defs()
     item = {
         "id": f"cf-{uuid.uuid4().hex[:6]}",
         "entity_type": body.get("entity_type") or "purchase_requisition",
-        "key": body.get("key") or f"field_{len(CUSTOM_FIELD_DEFS) + 1}",
+        "key": body.get("key") or f"field_{len(defs) + 1}",
         "label": body.get("label") or body.get("key") or "Custom Field",
         "field_type": body.get("field_type") or "text",
         "required": bool(body.get("required", False)),
     }
-    CUSTOM_FIELD_DEFS.append(item)
+    defs.append(item)
     _append_audit("enterprise.custom_field.created", user["email"], item["id"], item["label"])
     return item
 
@@ -2852,7 +3226,7 @@ def enterprise_get_cf_values(
     entity_type: str, entity_id: str, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     key = f"{entity_type}:{entity_id}"
-    return {"entity_type": entity_type, "entity_id": entity_id, "values": CUSTOM_FIELD_VALUES.get(key, {})}
+    return {"entity_type": entity_type, "entity_id": entity_id, "values": _custom_field_values().get(key, {})}
 
 
 @app.put("/api/enterprise/custom-fields/values/{entity_type}/{entity_id}")
@@ -2865,9 +3239,10 @@ async def enterprise_save_cf_values(
     body = await request.json()
     vals = body.get("values") if isinstance(body, dict) else {}
     key = f"{entity_type}:{entity_id}"
-    CUSTOM_FIELD_VALUES[key] = vals if isinstance(vals, dict) else {}
-    _append_audit("enterprise.custom_field.saved", user["email"], key, f"Updated {len(CUSTOM_FIELD_VALUES[key])} field(s)")
-    return {"ok": True, "entity_type": entity_type, "entity_id": entity_id, "values": CUSTOM_FIELD_VALUES[key]}
+    cf_vals = _custom_field_values()
+    cf_vals[key] = vals if isinstance(vals, dict) else {}
+    _append_audit("enterprise.custom_field.saved", user["email"], key, f"Updated {len(cf_vals[key])} field(s)")
+    return {"ok": True, "entity_type": entity_type, "entity_id": entity_id, "values": cf_vals[key]}
 
 
 @app.get("/api/enterprise/audit/events")
@@ -2875,7 +3250,7 @@ def enterprise_audit(
     limit: int = 30,
     _: dict[str, Any] = Depends(current_user),
 ) -> list[dict[str, Any]]:
-    return AUDIT_EVENTS[: max(1, min(limit, 200))]
+    return _audit_events()[: max(1, min(limit, 200))]
 
 
 def _workflow_items() -> list[dict[str, Any]]:
@@ -2895,7 +3270,8 @@ def workflows_inbox(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]
 
 @app.get("/api/workflows/definitions")
 def workflows_definitions(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"definitions": WORKFLOW_DEFINITIONS, "count": len(WORKFLOW_DEFINITIONS)}
+    defs = _workflow_definitions()
+    return {"definitions": defs, "count": len(defs)}
 
 
 @app.patch("/api/workflows/definitions/{def_id}")
@@ -2905,7 +3281,7 @@ async def workflows_update_definition(
     user: dict[str, Any] = Depends(current_user),
 ) -> dict[str, Any]:
     body = await request.json()
-    for item in WORKFLOW_DEFINITIONS:
+    for item in _workflow_definitions():
         if item.get("id") == def_id:
             for field in ("name", "active", "steps", "document_type"):
                 if field in body:

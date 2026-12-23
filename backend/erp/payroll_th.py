@@ -1,33 +1,29 @@
-"""Thai payroll demo helpers: SSO, WHT, attendance deductions, leave balances.
+"""Multi-country payroll & leave engine (default TH, supports 9 countries via country_rules).
 
-Rules are intentionally simplified for ERP-Demo (CTO walkthrough), not a full
-Revenue Department / SSO filing engine.
+Rules are intentionally simplified for ERP-Demo (sandbox walkthrough), not a full
+statutory tax / social security filing engine.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-# SSO wage base cap (THB / month) — classic demo figure
+from erp import country_rules as cr
+
+# Legacy TH constants (preserved for backwards compatibility)
 SSO_WAGE_CAP = 15_000.0
-SSO_RATE = 0.05  # employee + employer each 5%
-
-# Personal income tax allowance (annual) used in monthly WHT estimate
+SSO_RATE = 0.05
 PERSONAL_ALLOWANCE_YEAR = 60_000.0
-
-# Attendance deduction policy (demo)
 WORKING_DAYS_PER_MONTH = 30.0
-LATE_PENALTY_THB = 100.0  # flat per late
-LATES_AS_HALF_DAY = 3  # every N lates → extra 0.5 day unpaid
+LATE_PENALTY_THB = 100.0
+LATES_AS_HALF_DAY = 3
 
-# Default annual entitlements (demo / Labor Protection Act flavoured)
 LEAVE_ENTITLEMENTS = {
     "annual": 6.0,
     "sick": 30.0,
     "personal": 3.0,
 }
 
-# Progressive PIT brackets (annual taxable income)
 _PIT_BRACKETS: list[tuple[float, float]] = [
     (150_000, 0.00),
     (300_000, 0.05),
@@ -44,21 +40,11 @@ def _r2(n: float) -> float:
     return round(float(n) + 1e-9, 2)
 
 
-def sso_employee(gross: float) -> float:
-    base = min(max(gross, 0.0), SSO_WAGE_CAP)
-    return _r2(base * SSO_RATE)
-
-
-def sso_employer(gross: float) -> float:
-    return sso_employee(gross)
-
-
-def annual_pit(taxable_annual: float) -> float:
-    """Progressive PIT on annual taxable income."""
+def _progressive_tax(taxable_annual: float, brackets: list[tuple[float, float]]) -> float:
     remaining = max(taxable_annual, 0.0)
     prev_cap = 0.0
     tax = 0.0
-    for cap, rate in _PIT_BRACKETS:
+    for cap, rate in brackets:
         slice_amt = min(remaining, cap - prev_cap)
         if slice_amt <= 0:
             break
@@ -70,12 +56,48 @@ def annual_pit(taxable_annual: float) -> float:
     return _r2(tax)
 
 
-def withholding_tax_monthly(gross: float, sso_emp: float) -> float:
-    """Estimate monthly WHT from annualised gross − SSO − personal allowance."""
+def sso_employee(gross: float, country_code: str = "TH") -> float:
+    c = cr.get_country(country_code)
+    ss = c["labor"]["social_security"]
+    threshold = float(ss.get("threshold") or 0.0)
+    cap = float(ss.get("wage_cap") or 0.0)
+    rate = float(ss.get("employee_rate") or 0.0)
+    if rate <= 0 or gross <= threshold:
+        return 0.0
+    taxable = max(0.0, gross - threshold)
+    if cap > 0:
+        taxable = min(taxable, max(0.0, cap - threshold))
+    return _r2(taxable * rate)
+
+
+def sso_employer(gross: float, country_code: str = "TH") -> float:
+    c = cr.get_country(country_code)
+    ss = c["labor"]["social_security"]
+    threshold = float(ss.get("threshold") or 0.0)
+    cap = float(ss.get("wage_cap") or 0.0)
+    rate = float(ss.get("employer_rate") or 0.0)
+    if rate <= 0 or gross <= threshold:
+        return 0.0
+    taxable = max(0.0, gross - threshold)
+    if cap > 0:
+        taxable = min(taxable, max(0.0, cap - threshold))
+    return _r2(taxable * rate)
+
+
+def annual_pit(taxable_annual: float, country_code: str = "TH") -> float:
+    c = cr.get_country(country_code)
+    brackets = c["labor"]["withholding_tax"]["brackets"]
+    return _progressive_tax(taxable_annual, brackets)
+
+
+def withholding_tax_monthly(gross: float, sso_emp: float, country_code: str = "TH") -> float:
+    c = cr.get_country(country_code)
+    wht = c["labor"]["withholding_tax"]
+    allowance = float(wht.get("personal_allowance_annual") or 0.0)
     annual_gross = gross * 12.0
     annual_sso = sso_emp * 12.0
-    taxable = max(0.0, annual_gross - annual_sso - PERSONAL_ALLOWANCE_YEAR)
-    return _r2(annual_pit(taxable) / 12.0)
+    taxable = max(0.0, annual_gross - annual_sso - allowance)
+    return _r2(_progressive_tax(taxable, wht["brackets"]) / 12.0)
 
 
 def attendance_counts(
@@ -105,12 +127,18 @@ def attendance_counts(
     }
 
 
-def attendance_deduction(gross: float, counts: dict[str, Any]) -> dict[str, Any]:
-    daily = _r2(gross / WORKING_DAYS_PER_MONTH) if gross else 0.0
+def attendance_deduction(
+    gross: float, counts: dict[str, Any], country_code: str = "TH"
+) -> dict[str, Any]:
+    c = cr.get_country(country_code)
+    work_days = float(c["labor"].get("working_days_per_month") or WORKING_DAYS_PER_MONTH)
+    fx = float(c.get("fx_from_thb") or 1.0)
+    late_pen = _r2(LATE_PENALTY_THB * fx)
+    daily = _r2(gross / work_days) if gross else 0.0
     absent = int(counts.get("absent_days") or 0)
     late = int(counts.get("late_days") or 0)
     absent_amt = _r2(absent * daily)
-    late_flat = _r2(late * LATE_PENALTY_THB)
+    late_flat = _r2(late * late_pen)
     half_days = (late // LATES_AS_HALF_DAY) * 0.5
     late_day_amt = _r2(half_days * daily)
     total = _r2(absent_amt + late_flat + late_day_amt)
@@ -124,10 +152,18 @@ def attendance_deduction(gross: float, counts: dict[str, Any]) -> dict[str, Any]
         "attendance_deduction": total,
         "notes": [
             f"Absent {absent} day(s) × {daily:.2f}",
-            f"Late {late} × {LATE_PENALTY_THB:.0f} THB"
+            f"Late {late} × {late_pen:.2f} {c['currency']}"
             + (f" + {half_days:g} unpaid half-day" if half_days else ""),
         ],
     }
+
+
+def _employee_salary_local(employee: dict[str, Any], country_code: str) -> float:
+    base_thb = float(employee.get("salary_thb") or employee.get("salary") or 0)
+    if employee.get("currency") == cr.get_country(country_code)["currency"] and employee.get("salary"):
+        return _r2(float(employee["salary"]))
+    fx = float(cr.get_country(country_code).get("fx_from_thb") or 1.0)
+    return _r2(base_thb * fx)
 
 
 def calculate_payslip(
@@ -136,17 +172,22 @@ def calculate_payslip(
     period: str,
     attendance: list[dict[str, Any]] | None = None,
     status: str = "calculated",
+    country_code: str = "TH",
 ) -> dict[str, Any]:
-    """Full TH payslip: gross → attendance → SSO → WHT → net."""
-    gross = float(employee.get("salary") or 0)
-    counts = attendance_counts(attendance or [], str(employee.get("id") or ""), period)
-    attn = attendance_deduction(gross, counts)
+    """Country-aware payslip: gross → statutory social security → WHT → attendance → net."""
+    cc = cr.normalize_country(country_code)
+    c = cr.get_country(cc)
+    ss = c["labor"]["social_security"]
+    wht_cfg = c["labor"]["withholding_tax"]
+    currency = c["currency"]
 
-    # Taxable base for SSO/WHT uses contractual gross (not reduced by attendance)
-    # Attendance is a separate unpaid deduction before net.
-    sso_emp = sso_employee(gross)
-    sso_er = sso_employer(gross)
-    wht = withholding_tax_monthly(gross, sso_emp)
+    gross = _employee_salary_local(employee, cc)
+    counts = attendance_counts(attendance or [], str(employee.get("id") or ""), period)
+    attn = attendance_deduction(gross, counts, country_code=cc)
+
+    sso_emp = sso_employee(gross, country_code=cc)
+    sso_er = sso_employer(gross, country_code=cc)
+    wht = withholding_tax_monthly(gross, sso_emp, country_code=cc)
     attendance_ded = float(attn["attendance_deduction"])
 
     total_deductions = _r2(sso_emp + wht + attendance_ded)
@@ -158,26 +199,36 @@ def calculate_payslip(
         "code": employee.get("code"),
         "department": employee.get("department"),
         "period": period,
-        "currency": employee.get("currency") or "THB",
+        "country": cc,
+        "currency": currency,
         "status": status,
         "gross": _r2(gross),
         "earnings": [
-            {"code": "BASIC", "name": "เงินเดือน / Basic salary", "name_en": "Basic salary", "amount": _r2(gross)},
+            {
+                "code": "BASIC",
+                "name": "เงินเดือน / Basic salary",
+                "name_en": "Basic salary",
+                "amount": _r2(gross),
+            },
         ],
         "deductions": [
             {
-                "code": "SSO",
-                "name": "ประกันสังคม (ลูกจ้าง 5%)",
-                "name_en": "Social Security (Employee 5%)",
+                "code": ss["code"],
+                "name": ss["name_th"],
+                "name_en": ss["name_en"],
                 "amount": sso_emp,
-                "meta": {"rate": SSO_RATE, "wage_cap": SSO_WAGE_CAP},
+                "meta": {
+                    "rate": ss["employee_rate"],
+                    "wage_cap": ss["wage_cap"],
+                    "threshold": ss["threshold"],
+                },
             },
             {
-                "code": "WHT",
-                "name": "ภาษีหัก ณ ที่จ่าย (ประมาณการ)",
-                "name_en": "Withholding Tax (Estimated)",
+                "code": wht_cfg["code"],
+                "name": wht_cfg["name_th"],
+                "name_en": wht_cfg["name_en"],
                 "amount": wht,
-                "meta": {"method": "annualise_progressive_pit"},
+                "meta": {"method": f"annualise_progressive_{cc.lower()}"},
             },
             {
                 "code": "ATTN",
@@ -189,9 +240,9 @@ def calculate_payslip(
         ],
         "employer_contributions": [
             {
-                "code": "SSO_ER",
-                "name": "ประกันสังคม (นายจ้าง 5%)",
-                "name_en": "Social Security (Employer 5%)",
+                "code": ss["employer_code"],
+                "name": ss["employer_name_th"],
+                "name_en": ss["employer_name_en"],
                 "amount": sso_er,
             }
         ],
@@ -201,7 +252,6 @@ def calculate_payslip(
         "attendance": attn,
         "total_deductions": total_deductions,
         "net": net,
-        # aliases for SPA that may read net_pay / total_net
         "net_pay": net,
         "salary": _r2(gross),
     }
@@ -214,32 +264,54 @@ def build_payroll_run(
     status: str,
     attendance: list[dict[str, Any]] | None = None,
     run_id: str | None = None,
+    country_code: str = "TH",
 ) -> dict[str, Any]:
+    cc = cr.normalize_country(country_code)
+    c = cr.get_country(cc)
     lines = [
-        calculate_payslip(e, period=period, attendance=attendance, status=status)
+        calculate_payslip(
+            e,
+            period=period,
+            attendance=attendance,
+            status=status,
+            country_code=cc,
+        )
         for e in employees
     ]
     total_gross = _r2(sum(float(x["gross"]) for x in lines))
     total_net = _r2(sum(float(x["net"]) for x in lines))
     total_sso = _r2(sum(float(x["sso_employee"]) for x in lines))
+    total_sso_er = _r2(sum(float(x["sso_employer"]) for x in lines))
     total_wht = _r2(sum(float(x["withholding_tax"]) for x in lines))
     total_attn = _r2(sum(float(x["attendance"]["attendance_deduction"]) for x in lines))
     return {
         "id": run_id or f"pay-{period}",
         "period": period,
         "status": status,
-        "currency": "THB",
+        "currency": c["currency"],
         "total": total_net,
         "total_net": total_net,
         "total_gross": total_gross,
         "total_sso_employee": total_sso,
+        "total_sso_employer": total_sso_er,
         "total_withholding_tax": total_wht,
         "total_attendance_deduction": total_attn,
         "employee_count": len(lines),
         "lines": lines,
-        "country": "TH",
-        "calc_version": "th-demo-v1",
+        "country": cc,
+        "labor_law": c["labor"]["law_name"],
+        "labor_law_th": c["labor"]["law_name_th"],
+        "standard_hours_per_week": c["labor"]["standard_hours_per_week"],
+        "overtime_multiplier": c["labor"]["overtime_multiplier"],
+        "social_security_label": c["labor"]["social_security"]["name_en"],
+        "social_security_label_th": c["labor"]["social_security"]["name_th"],
+        "calc_version": f"{cc.lower()}-demo-v2",
     }
+
+
+def leave_entitlements_for(country_code: str = "TH") -> dict[str, float]:
+    c = cr.get_country(country_code)
+    return dict(c["labor"]["leave_entitlements"])
 
 
 def leave_balances(
@@ -247,18 +319,20 @@ def leave_balances(
     leave_requests: list[dict[str, Any]],
     *,
     year: int = 2026,
+    country_code: str = "TH",
 ) -> list[dict[str, Any]]:
-    """Per-employee leave balances from entitlements − approved usage."""
+    """Per-employee leave balances using the active country's labor law entitlements."""
+    entitlements = leave_entitlements_for(country_code)
     used: dict[str, dict[str, float]] = {}
     for req in leave_requests:
         if (req.get("status") or "").lower() != "approved":
             continue
         emp_id = str(req.get("employee_id") or "")
         typ = str(req.get("type") or req.get("leave_type") or "annual").lower()
-        if typ not in LEAVE_ENTITLEMENTS:
+        if typ not in entitlements:
             typ = "annual"
         days = float(req.get("days") or 0)
-        bucket = used.setdefault(emp_id, {k: 0.0 for k in LEAVE_ENTITLEMENTS})
+        bucket = used.setdefault(emp_id, {k: 0.0 for k in entitlements})
         bucket[typ] = _r2(bucket.get(typ, 0.0) + days)
 
     out: list[dict[str, Any]] = []
@@ -266,7 +340,7 @@ def leave_balances(
         emp_id = str(emp.get("id") or "")
         u = used.get(emp_id, {})
         types = []
-        for typ, entitled in LEAVE_ENTITLEMENTS.items():
+        for typ, entitled in entitlements.items():
             used_days = _r2(float(u.get(typ, 0.0)))
             remaining = _r2(max(0.0, entitled - used_days))
             types.append(
@@ -288,8 +362,7 @@ def leave_balances(
                     "pending": 0.0,
                 }
             )
-        # pending days (not deducted from remaining yet)
-        pending_by_type = {k: 0.0 for k in LEAVE_ENTITLEMENTS}
+        pending_by_type = {k: 0.0 for k in entitlements}
         for req in leave_requests:
             if req.get("employee_id") != emp_id:
                 continue
@@ -308,6 +381,7 @@ def leave_balances(
                 "employee": emp.get("full_name") or emp.get("name"),
                 "code": emp.get("code"),
                 "year": year,
+                "country": cr.normalize_country(country_code),
                 "balances": types,
                 "total_remaining": _r2(sum(t["remaining"] for t in types)),
             }

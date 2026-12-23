@@ -14,7 +14,9 @@ import copy
 import uuid
 from typing import Any
 
+from erp import country_rules as cr
 from erp import demo_seed as seed
+from erp import workspace_ctx
 
 _DOC_TYPE_META = [
     {"id": "invoice", "label_th": "ใบแจ้งหนี้ / Tax Invoice", "label_en": "Tax Invoice"},
@@ -166,7 +168,16 @@ def render_preview_html(
 ) -> str:
     tpl = get_template(template_id)
     is_en = str(lang or "th").lower().startswith("en")
-    company = seed.COMPANY
+    ws = workspace_ctx.current_workspace()
+    company = (ws or {}).get("COMPANY") or seed.COMPANY
+    cc = (ws or {}).get("COUNTRY_CODE") or company.get("country_code") or "TH"
+    c_info = cr.get_country(cc)
+    acct_cfg = c_info["accounting"]
+    currency = c_info["currency"]
+    tax_rate = float(acct_cfg["tax_rate"])
+    tax_pct_str = f"{tax_rate * 100:g}%"
+    tax_label = acct_cfg["tax_name"] if is_en else acct_cfg["tax_name_th"]
+
     payload = payload or {}
     company_name = (payload.get("company") or {}).get("name") or company.get("legal_name")
     party_name = (payload.get("party_to") or {}).get("name") or (
@@ -186,7 +197,7 @@ def render_preview_html(
         subtotal = sum(float(x.get("amount") or 0) for x in lines)
     tax = totals.get("tax")
     if tax is None:
-        tax = round(float(subtotal) * 0.07, 2) if tpl.get("show_vat") else 0
+        tax = round(float(subtotal) * tax_rate, 2) if tpl.get("show_vat") else 0
     grand = totals.get("grand_total")
     if grand is None:
         grand = float(subtotal) + float(tax)
@@ -203,16 +214,16 @@ def render_preview_html(
         else ""
     )
     vat_block = (
-        f"<div>VAT 7%: {float(tax):,.2f} THB</div>" if tpl.get("show_vat") else ""
+        f"<div>{tax_label} {tax_pct_str}: {float(tax):,.2f} {currency}</div>" if tpl.get("show_vat") else ""
     )
     doc_meta = next((m for m in _DOC_TYPE_META if m["id"] == tpl.get("doc_type")), None)
     tpl_title = (
         f"{doc_meta['label_en']} (Standard)"
         if is_en and doc_meta and str(tpl.get("name") or "").endswith("(มาตรฐาน)")
         else (
-            "Thai Tax Invoice"
+            "Tax Invoice"
             if is_en and tpl.get("id") == "tpl-inv-th"
-            else ("Thai Receipt" if is_en and tpl.get("id") == "tpl-rc-th" else tpl["name"])
+            else ("Receipt" if is_en and tpl.get("id") == "tpl-rc-th" else tpl["name"])
         )
     )
     lbl_type = "Type" if is_en else "ประเภท"
@@ -240,22 +251,22 @@ th{{background:{color};color:#fff;text-align:left}}
 </style></head><body>
 <div class="hdr">{logo}
 <h1>{tpl_title}</h1>
-<div>{lbl_type}: {tpl['doc_type']} · v{tpl['version']}</div>
+<div>{lbl_type}: {tpl['doc_type']} · {c_info['code']} ({acct_cfg['standard']}) · v{tpl['version']}</div>
 </div>
 <p><strong>{lbl_from}:</strong> {company_name}<br/>
-Tax ID: {company.get('tax_id')}<br/>
-{company.get('address')}</p>
+Tax ID: {company.get('tax_id') or '-'}<br/>
+{company.get('address') or ''}</p>
 <p><strong>{lbl_to}:</strong> {party_name}</p>
 <table>
 <thead><tr><th>{lbl_item}</th><th>{lbl_qty}</th><th>{lbl_unit}</th><th>{lbl_amt}</th></tr></thead>
 <tbody>{rows}</tbody>
 </table>
 <div class="tot">
-<div>{lbl_sub}: {float(subtotal):,.2f} THB</div>
+<div>{lbl_sub}: {float(subtotal):,.2f} {currency}</div>
 {vat_block}
-<div><strong>{lbl_grand}: {float(grand):,.2f} THB</strong></div>
+<div><strong>{lbl_grand}: {float(grand):,.2f} {currency}</strong></div>
 </div>
-<div class="foot">{tpl.get('footer') or ''}</div>
+<div class="foot">{company_name} — {acct_cfg['tax_filing_form']}</div>
 </body></html>"""
 
 

@@ -114,9 +114,11 @@ def post_invoice_issue(
         return existing
 
     subtotal = float(invoice.get("subtotal") or 0)
-    vat = float(invoice.get("vat") or round(subtotal * 0.07, 2))
+    tax_rate = float(invoice.get("tax_rate") if invoice.get("tax_rate") is not None else 0.07)
+    tax_name = str(invoice.get("tax_name") or "VAT")
+    vat = float(invoice.get("vat") if invoice.get("vat") is not None else round(subtotal * tax_rate, 2))
     total = float(invoice.get("total") or round(subtotal + vat, 2))
-    # Prefer balancing lines: AR = revenue + vat
+    # Prefer balancing lines: AR = revenue + tax
     if abs(total - (subtotal + vat)) > 0.02:
         total = round(subtotal + vat, 2)
 
@@ -132,7 +134,7 @@ def post_invoice_issue(
         "lines": [
             {"account": ACCT_AR, "debit": total, "credit": 0, "name": "Accounts receivable"},
             {"account": ACCT_REVENUE, "debit": 0, "credit": subtotal, "name": "Sales revenue"},
-            {"account": ACCT_VAT, "debit": 0, "credit": vat, "name": "VAT payable"},
+            {"account": ACCT_VAT, "debit": 0, "credit": vat, "name": f"{tax_name} payable"},
         ],
     }
     entries.append(entry)

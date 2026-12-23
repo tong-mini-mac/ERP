@@ -820,6 +820,612 @@
     });
   }
 
+  var EMAIL_KEY = "erp_trial_email";
+  var COUNTRY_KEY = "erp_country_code";
+  var PROFILE_CACHE_KEY = "erp_trial_profile_v1";
+  var profileState = null;
+
+  function getTrialEmail() {
+    try {
+      return (localStorage.getItem(EMAIL_KEY) || "").trim();
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function isTrialSignedIn() {
+    var em = getTrialEmail();
+    var tk = token();
+    return !!(em && em.indexOf("@") > 0 && tk && tk !== "open-demo-sandbox");
+  }
+
+  function readProfileCache() {
+    if (profileState) return profileState;
+    try {
+      var raw = localStorage.getItem(PROFILE_CACHE_KEY);
+      if (raw) {
+        profileState = JSON.parse(raw);
+        return profileState;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function writeProfileCache(data) {
+    profileState = data;
+    try {
+      if (data) {
+        localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(data));
+        if (data.account && data.account.email) localStorage.setItem(EMAIL_KEY, data.account.email);
+        if (data.country && data.country.code) localStorage.setItem(COUNTRY_KEY, data.country.code);
+      } else {
+        localStorage.removeItem(PROFILE_CACHE_KEY);
+      }
+    } catch (e) {}
+  }
+
+  function activeCountrySummary() {
+    var p = readProfileCache();
+    if (p && p.country) return p.country;
+    return {
+      code: (function () {
+        try {
+          return localStorage.getItem(COUNTRY_KEY) || "TH";
+        } catch (e) {
+          return "TH";
+        }
+      })(),
+      flag: "🇹🇭",
+      name: "Thailand",
+      name_th: "ประเทศไทย",
+      currency: "THB",
+      accounting: {
+        standard: "TFRS",
+        tax_name: "VAT",
+        tax_name_th: "ภาษีมูลค่าเพิ่ม (VAT)",
+        tax_rate: 0.07,
+        tax_filing_form: "PP30 (ภ.พ.30)",
+      },
+      labor: {
+        law_name: "Labor Protection Act B.E. 2541",
+        law_name_th: "พ.ร.บ.คุ้มครองแรงงาน พ.ศ. 2541",
+        standard_hours_per_week: 48,
+        overtime_multiplier: 1.5,
+        leave_entitlements: { annual: 6, sick: 30, personal: 3 },
+        social_security: {
+          code: "SSO",
+          name_en: "Social Security (Employee 5%)",
+          name_th: "ประกันสังคม (ลูกจ้าง 5%)",
+          employee_rate: 0.05,
+          employer_rate: 0.05,
+        },
+      },
+    };
+  }
+
+  function syncProfileFromServer() {
+    if (!isTrialSignedIn()) return;
+    if (syncProfileFromServer._busy) return;
+    syncProfileFromServer._busy = true;
+    fetch("/api/account/profile", { headers: authHeaders() })
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (d) {
+        if (d && d.account) {
+          writeProfileCache(d);
+          injectHome();
+          enhanceFinanceJournal(false);
+          enhanceHrPayroll(false);
+        }
+      })
+      .catch(function () {})
+      .finally(function () {
+        syncProfileFromServer._busy = false;
+      });
+  }
+
+  function signOutTrialUser() {
+    try {
+      localStorage.removeItem(EMAIL_KEY);
+      localStorage.removeItem(PROFILE_CACHE_KEY);
+      localStorage.setItem("erp_access_token", "open-demo-sandbox");
+    } catch (e) {}
+    profileState = null;
+    var accModal = document.getElementById("erp-account-modal");
+    if (accModal) accModal.remove();
+    ensureEmailLoginGate(true);
+  }
+
+  function formatCountryRuleLine(c) {
+    if (!c) return "";
+    var acct = c.accounting || {};
+    var lab = c.labor || {};
+    var ss = lab.social_security || {};
+    var taxRate = acct.tax_rate != null ? acct.tax_rate : c.vat_rate || 0;
+    var taxName = getLang() === "th" ? acct.tax_name_th || c.tax_name_th || acct.tax_name : acct.tax_name || c.tax_name;
+    var std = acct.standard || c.accounting_standard || "";
+    var law = getLang() === "th" ? lab.law_name_th || c.labor_law_name_th || lab.law_name : lab.law_name || c.labor_law_name;
+    var ssLbl = getLang() === "th" ? ss.name_th || c.social_security_label_th : ss.name_en || c.social_security_label;
+    var lv = lab.leave_entitlements || c.leave_entitlements || {};
+    var hrs = lab.standard_hours_per_week || c.standard_hours_per_week || 40;
+    var ot = lab.overtime_multiplier || c.overtime_multiplier || 1.5;
+    return (
+      "<b>" +
+      (c.flag || "") +
+      " " +
+      (getLang() === "th" ? c.name_th || c.name : c.name) +
+      " (" +
+      c.code +
+      " · " +
+      (c.currency || "") +
+      ")</b><br/>" +
+      tPair("• บัญชี & ภาษี: ", "• Accounting & Tax: ") +
+      std +
+      " · " +
+      taxName +
+      " " +
+      (Math.round(taxRate * 10000) / 100) +
+      "%<br/>" +
+      tPair("• กฎหมายแรงงาน: ", "• Labor Law: ") +
+      law +
+      " (" +
+      hrs +
+      tPair(" ชม./สัปดาห์ · OT ", "h/wk · OT ") +
+      ot +
+      "x)<br/>" +
+      tPair("• ประกันสังคม/กองทุน: ", "• Statutory SS: ") +
+      (ssLbl || "-") +
+      " · " +
+      tPair("ลาพักร้อน/ป่วย/กิจ: ", "Leave (Annual/Sick/Personal): ") +
+      (lv.annual || 0) +
+      "/" +
+      (lv.sick || 0) +
+      "/" +
+      (lv.personal || 0) +
+      tPair(" วัน", " days")
+    );
+  }
+
+  function ensureEmailLoginGate(rebuild) {
+    var existing = document.getElementById("erp-email-login-gate");
+    if (isTrialSignedIn()) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing && !rebuild) return;
+
+    var prevEmail = existing && existing.querySelector("[data-lg-email]") ? existing.querySelector("[data-lg-email]").value : "";
+    var prevName = existing && existing.querySelector("[data-lg-name]") ? existing.querySelector("[data-lg-name]").value : "";
+    var prevComp = existing && existing.querySelector("[data-lg-comp]") ? existing.querySelector("[data-lg-comp]").value : "";
+    var prevCc = existing && existing.querySelector("[data-lg-cc]") ? existing.querySelector("[data-lg-cc]").value : "";
+    var prevPdpa = existing && existing.querySelector("[data-lg-pdpa]") ? existing.querySelector("[data-lg-pdpa]").checked : false;
+    var prevTos = existing && existing.querySelector("[data-lg-tos]") ? existing.querySelector("[data-lg-tos]").checked : false;
+    if (existing) existing.remove();
+
+    var gate = document.createElement("div");
+    gate.id = "erp-email-login-gate";
+    gate.style.cssText =
+      "position:fixed;inset:0;z-index:2147483640;background:rgba(244,244,242,.96);backdrop-filter:blur(4px);overflow:auto;display:flex;align-items:center;justify-content:center;padding:1.25rem;font-family:Manrope,system-ui,sans-serif;color:#0a0a0a";
+
+    gate.innerHTML =
+      "<div style='width:100%;max-width:520px;background:#ffffff;border:1px solid rgba(10,10,10,.16);padding:1.5rem 1.75rem;box-shadow:0 16px 48px rgba(10,10,10,.1)'>" +
+      "<div style='font-family:Syne,system-ui,sans-serif;font-size:0.75rem;letter-spacing:.18em;text-transform:uppercase;color:rgba(10,10,10,.55);margin-bottom:0.35rem'>UNIVERSAL ERP · SANDBOX</div>" +
+      "<h2 style='margin:0 0 0.4rem;font-family:Syne,system-ui,sans-serif;font-size:1.35rem'>" +
+      tPair("เข้าสู่ระบบทดลองใช้งานด้วยอีเมล", "Sign in to ERP Sandbox with Email") +
+      "</h2>" +
+      "<p style='margin:0 0 1rem;font-size:0.86rem;color:rgba(10,10,10,.65);line-height:1.45'>" +
+      tPair(
+        "กรอกอีเมลของคุณเพื่อสร้างหรือโหลดข้อมูลบริษัทของคุณจากฐานข้อมูล SQL — กลับมาใช้อีเมลเดิม ข้อมูลเดิมจะยังอยู่ครบ",
+        "Enter your email to create or resume your own SQL-persisted workspace — returning with the same email restores all your saved data."
+      ) +
+      "</p>" +
+      "<form data-lg-form>" +
+      "<label style='display:block;font-size:0.82rem;font-weight:600;margin-bottom:0.2rem'>" +
+      tPair("อีเมล (จำเป็น) *", "Email (required) *") +
+      "</label>" +
+      "<input data-lg-email type='email' required placeholder='you@company.com' style='width:100%;padding:0.55rem 0.7rem;border:1px solid rgba(10,10,10,.22);margin-bottom:0.65rem;font-size:0.92rem' />" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.65rem'>" +
+      "<div><label style='display:block;font-size:0.8rem;color:rgba(10,10,10,.7);margin-bottom:0.2rem'>" +
+      tPair("ชื่อผู้ใช้งาน (ไม่บังคับ)", "Your Name (optional)") +
+      "</label><input data-lg-name type='text' placeholder='" +
+      tPair("เช่น สมชาย ใจดี", "e.g. Alex Chen") +
+      "' style='width:100%;padding:0.5rem 0.65rem;border:1px solid rgba(10,10,10,.18);margin-bottom:0.65rem;font-size:0.88rem' /></div>" +
+      "<div><label style='display:block;font-size:0.8rem;color:rgba(10,10,10,.7);margin-bottom:0.2rem'>" +
+      tPair("ชื่อบริษัท/ร้านของคุณ (ไม่บังคับ)", "Company / Shop Name (optional)") +
+      "</label><input data-lg-comp type='text' placeholder='" +
+      tPair("เช่น บจก. เอ บี ซี", "e.g. Acme Trading Ltd.") +
+      "' style='width:100%;padding:0.5rem 0.65rem;border:1px solid rgba(10,10,10,.18);margin-bottom:0.65rem;font-size:0.88rem' /></div>" +
+      "</div>" +
+      "<label style='display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;font-weight:600;margin-bottom:0.2rem'>" +
+      "<span>" +
+      tPair("ประเทศ (ปรับกฎหมายแรงงาน & บัญชีอัตโนมัติ)", "Country (auto-adapts Labor Law & Accounting)") +
+      "</span>" +
+      "<span data-lg-geo-badge style='font-size:0.74rem;font-weight:500;color:#15803d'></span>" +
+      "</label>" +
+      "<select data-lg-cc style='width:100%;padding:0.5rem 0.65rem;border:1px solid rgba(10,10,10,.22);margin-bottom:0.5rem;font-size:0.88rem;background:#fff'></select>" +
+      "<div data-lg-cc-preview style='font-size:0.77rem;line-height:1.45;background:#f7f7f5;border:1px solid rgba(10,10,10,.12);padding:0.55rem 0.7rem;margin-bottom:0.85rem;color:rgba(10,10,10,.78)'></div>" +
+      "<div style='border-top:1px solid rgba(10,10,10,.12);padding-top:0.75rem;margin-bottom:0.85rem'>" +
+      "<label style='display:flex;align-items:flex-start;gap:0.5rem;font-size:0.83rem;cursor:pointer;margin-bottom:0.45rem;color:#0a0a0a'>" +
+      "<input data-lg-pdpa type='checkbox' style='width:auto;margin:0.2rem 0 0;cursor:pointer' />" +
+      "<span>" +
+      tPair(
+        "ข้าพเจ้ายอมรับ <b>นโยบายคุ้มครองข้อมูลส่วนบุคคล (PDPA)</b> ",
+        "I accept the <b>Personal Data Protection Policy (PDPA)</b> "
+      ) +
+      "<button type='button' data-lg-toggle='pdpa' style='background:none;border:0;padding:0;text-decoration:underline;cursor:pointer;font-size:0.8rem;color:#0a0a0a'>" +
+      tPair("อ่านรายละเอียด", "Read policy") +
+      "</button></span></label>" +
+      "<div data-lg-box='pdpa' style='display:none;font-size:0.78rem;line-height:1.45;background:#f7f7f5;border:1px solid rgba(10,10,10,.14);padding:0.6rem;margin:0 0 0.55rem 1.35rem;color:rgba(10,10,10,.78)'></div>" +
+      "<label style='display:flex;align-items:flex-start;gap:0.5rem;font-size:0.83rem;cursor:pointer;color:#0a0a0a'>" +
+      "<input data-lg-tos type='checkbox' style='width:auto;margin:0.2rem 0 0;cursor:pointer' />" +
+      "<span>" +
+      tPair(
+        "ข้าพเจ้ายอมรับ <b>ข้อกำหนดและเงื่อนไขการใช้งาน (Terms of Service)</b> ",
+        "I accept the <b>Terms of Service</b> "
+      ) +
+      "<button type='button' data-lg-toggle='tos' style='background:none;border:0;padding:0;text-decoration:underline;cursor:pointer;font-size:0.8rem;color:#0a0a0a'>" +
+      tPair("อ่านรายละเอียด", "Read terms") +
+      "</button></span></label>" +
+      "<div data-lg-box='tos' style='display:none;font-size:0.78rem;line-height:1.45;background:#f7f7f5;border:1px solid rgba(10,10,10,.14);padding:0.6rem;margin:0.35rem 0 0 1.35rem;color:rgba(10,10,10,.78)'></div>" +
+      "</div>" +
+      "<div data-lg-err style='color:#b42318;font-size:0.83rem;margin-bottom:0.6rem;min-height:1.1em'></div>" +
+      "<button type='submit' data-lg-submit class='btn btn-primary' style='width:100%;padding:0.7rem;font-size:0.95rem'>" +
+      tPair("เข้าสู่ระบบทดลองใช้ ERP", "Enter ERP Sandbox") +
+      "</button>" +
+      "</form>" +
+      "</div>";
+
+    document.body.appendChild(gate);
+
+    var emailInp = gate.querySelector("[data-lg-email]");
+    var nameInp = gate.querySelector("[data-lg-name]");
+    var compInp = gate.querySelector("[data-lg-comp]");
+    var ccSel = gate.querySelector("[data-lg-cc]");
+    var ccPreview = gate.querySelector("[data-lg-cc-preview]");
+    var geoBadge = gate.querySelector("[data-lg-geo-badge]");
+    var pdpaChk = gate.querySelector("[data-lg-pdpa]");
+    var tosChk = gate.querySelector("[data-lg-tos]");
+    var errEl = gate.querySelector("[data-lg-err]");
+    var submitBtn = gate.querySelector("[data-lg-submit]");
+
+    if (prevEmail) emailInp.value = prevEmail;
+    if (prevName) nameInp.value = prevName;
+    if (prevComp) compInp.value = prevComp;
+    pdpaChk.checked = prevPdpa;
+    tosChk.checked = prevTos;
+
+    var countriesMap = {};
+    var tz = "";
+    try {
+      tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch (e) {}
+
+    function updatePreview() {
+      var c = countriesMap[ccSel.value];
+      ccPreview.innerHTML = c ? formatCountryRuleLine(c) : "";
+    }
+
+    fetch("/api/geo/detect?tz=" + encodeURIComponent(tz))
+      .then(function (r) {
+        return r.json();
+      })
+      .then(function (d) {
+        var list = d.supported_countries || [];
+        ccSel.innerHTML = "";
+        list.forEach(function (c) {
+          countriesMap[c.code] = c;
+          var o = document.createElement("option");
+          o.value = c.code;
+          o.textContent =
+            (c.flag || "") +
+            " " +
+            (getLang() === "th" ? c.name_th + " (" + c.name + ")" : c.name) +
+            " · " +
+            c.currency +
+            " · " +
+            c.tax_name +
+            " " +
+            Math.round((c.vat_rate || 0) * 10000) / 100 +
+            "%";
+          ccSel.appendChild(o);
+        });
+        var chosen = prevCc || d.country_code || "TH";
+        ccSel.value = chosen;
+        geoBadge.textContent =
+          tPair("ตรวจพบอัตโนมัติ: ", "Auto-detected: ") + (d.country_code || "TH");
+        updatePreview();
+      })
+      .catch(function () {});
+
+    ccSel.addEventListener("change", updatePreview);
+
+    fetch("/api/legal/policies")
+      .then(function (r) {
+        return r.json();
+      })
+      .then(function (d) {
+        var pBox = gate.querySelector("[data-lg-box='pdpa']");
+        var tBox = gate.querySelector("[data-lg-box='tos']");
+        if (pBox && d.pdpa) {
+          pBox.innerHTML =
+            "<strong>" +
+            (getLang() === "th" ? d.pdpa.title_th : d.pdpa.title_en) +
+            " (v" +
+            (d.policy_version || "") +
+            ")</strong><br/>" +
+            (getLang() === "th" ? d.pdpa.summary_th : d.pdpa.summary_en);
+        }
+        if (tBox && d.terms) {
+          tBox.innerHTML =
+            "<strong>" +
+            (getLang() === "th" ? d.terms.title_th : d.terms.title_en) +
+            " (v" +
+            (d.terms_version || "") +
+            ")</strong><br/>" +
+            (getLang() === "th" ? d.terms.summary_th : d.terms.summary_en);
+        }
+      })
+      .catch(function () {});
+
+    gate.querySelectorAll("[data-lg-toggle]").forEach(function (tbtn) {
+      tbtn.addEventListener("click", function () {
+        var k = tbtn.getAttribute("data-lg-toggle");
+        var box = gate.querySelector("[data-lg-box='" + k + "']");
+        if (box) box.style.display = box.style.display === "none" ? "block" : "none";
+      });
+    });
+
+    gate.querySelector("[data-lg-form]").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      errEl.textContent = "";
+      var em = (emailInp.value || "").trim().toLowerCase();
+      if (!em || em.indexOf("@") < 1) {
+        errEl.textContent = tPair("กรุณากรอกอีเมลที่ถูกต้อง", "Please enter a valid email address.");
+        return;
+      }
+      if (!pdpaChk.checked || !tosChk.checked) {
+        errEl.textContent = tPair(
+          "กรุณาติ๊กยอมรับทั้ง PDPA และข้อกำหนดการใช้งาน (Terms of Service) ก่อนเข้าใช้งาน",
+          "Please accept both PDPA Privacy Policy and Terms of Service before continuing."
+        );
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = tPair("กำลังโหลดพื้นที่ทำงานของคุณ…", "Loading your SQL workspace…");
+      fetch("/api/auth/email-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-ERP-Lang": getLang() },
+        body: JSON.stringify({
+          email: em,
+          full_name: (nameInp.value || "").trim(),
+          company_name: (compInp.value || "").trim(),
+          country_code: ccSel.value || null,
+          tz: tz || null,
+          language: getLang(),
+          accept_pdpa: true,
+          accept_tos: true,
+        }),
+      })
+        .then(function (r) {
+          return r.json().then(function (d) {
+            return { ok: r.ok, d: d };
+          });
+        })
+        .then(function (res) {
+          if (!res.ok) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = tPair("เข้าสู่ระบบทดลองใช้ ERP", "Enter ERP Sandbox");
+            errEl.textContent =
+              res.d.detail === "pdpa_and_tos_required"
+                ? tPair("กรุณายอมรับ PDPA และ Terms of Service", "PDPA and Terms of Service consent required")
+                : res.d.detail || tPair("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed");
+            return;
+          }
+          localStorage.setItem("erp_access_token", res.d.access_token);
+          localStorage.setItem(EMAIL_KEY, res.d.account.email);
+          localStorage.setItem(COUNTRY_KEY, res.d.account.country_code || "TH");
+          writeProfileCache({
+            account: res.d.account,
+            country: res.d.country,
+            sql_engine: res.d.sql_engine,
+          });
+          gate.remove();
+          window.location.reload();
+        })
+        .catch(function (err) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = tPair("เข้าสู่ระบบทดลองใช้ ERP", "Enter ERP Sandbox");
+          errEl.textContent = String(err);
+        });
+    });
+  }
+
+  function openAccountModal() {
+    var old = document.getElementById("erp-account-modal");
+    if (old) old.remove();
+
+    var modal = document.createElement("div");
+    modal.id = "erp-account-modal";
+    modal.style.cssText =
+      "position:fixed;inset:0;z-index:2147483641;background:rgba(10,10,10,.45);display:flex;align-items:center;justify-content:center;padding:1rem;overflow:auto;font-family:Manrope,system-ui,sans-serif;color:#0a0a0a";
+    modal.innerHTML =
+      "<div style='width:100%;max-width:560px;background:#ffffff;border:1px solid rgba(10,10,10,.2);padding:1.5rem;max-height:92vh;overflow:auto'>" +
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem'>" +
+      "<h3 style='margin:0;font-family:Syne,system-ui,sans-serif'>" +
+      tPair("ตั้งค่าบัญชีทดลองใช้ & ประเทศ (SQL)", "Trial Account & Country Settings (SQL)") +
+      "</h3>" +
+      "<button type='button' data-acc-close style='border:1px solid rgba(10,10,10,.2);background:#fff;padding:0.25rem 0.6rem;cursor:pointer'>✕</button>" +
+      "</div>" +
+      "<div data-acc-body style='font-size:0.88rem'>" +
+      tPair("กำลังโหลดข้อมูลจากฐานข้อมูล SQL…", "Loading profile from SQL database…") +
+      "</div></div>";
+    document.body.appendChild(modal);
+
+    modal.querySelector("[data-acc-close]").addEventListener("click", function () {
+      modal.remove();
+    });
+    modal.addEventListener("click", function (ev) {
+      if (ev.target === modal) modal.remove();
+    });
+
+    fetch("/api/account/profile", { headers: authHeaders() })
+      .then(function (r) {
+        return r.json();
+      })
+      .then(function (data) {
+        var acct = data.account || {};
+        var list = data.supported_countries || [];
+        var cMap = {};
+        list.forEach(function (c) {
+          cMap[c.code] = c;
+        });
+
+        var body = modal.querySelector("[data-acc-body]");
+        body.innerHTML =
+          "<div style='background:#f7f7f5;border:1px solid rgba(10,10,10,.12);padding:0.6rem 0.75rem;margin-bottom:0.9rem;font-size:0.78rem;line-height:1.45'>" +
+          "<b>" +
+          tPair("อีเมลบัญชี: ", "Account Email: ") +
+          "</b>" +
+          (acct.email || getTrialEmail()) +
+          "<br/>" +
+          "<b>SQL Storage:</b> " +
+          String(data.sql_engine || "sqlite").toUpperCase() +
+          (data.workspace_saved_at ? " · " + tPair("บันทึกล่าสุด ", "Last saved ") + data.workspace_saved_at : "") +
+          "<br/>" +
+          "<b>PDPA & Terms:</b> " +
+          (acct.pdpa_accepted && acct.tos_accepted
+            ? tPair("ยอมรับแล้ว", "Accepted") + " (v" + (acct.policy_version || "") + ")"
+            : "-") +
+          "</div>" +
+          "<form data-acc-form>" +
+          "<label>" +
+          tPair("ชื่อ-นามสกุล", "Full Name") +
+          "</label><input data-af='full_name' />" +
+          "<label>" +
+          tPair("ชื่อบริษัท / ร้านของคุณ", "Company / Shop Name") +
+          "</label><input data-af='company_name' />" +
+          "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.6rem'>" +
+          "<div><label>" +
+          tPair("เลขประจำตัวผู้เสียภาษี (Tax ID)", "Tax ID") +
+          "</label><input data-af='tax_id' /></div>" +
+          "<div><label>" +
+          tPair("เบอร์โทรศัพท์", "Phone") +
+          "</label><input data-af='phone' /></div>" +
+          "</div>" +
+          "<label>" +
+          tPair("ที่อยู่บริษัท", "Company Address") +
+          "</label><input data-af='address' />" +
+          "<label style='font-weight:600'>" +
+          tPair("ประเทศ (เปลี่ยนกฎหมายแรงงาน ภาษี และสกุลเงินทั้งระบบ)", "Country (switches Labor Law, Tax & Currency)") +
+          "</label><select data-af='country_code'></select>" +
+          "<div data-acc-cc-preview style='font-size:0.78rem;line-height:1.45;background:#f7f7f5;border:1px solid rgba(10,10,10,.12);padding:0.55rem 0.7rem;margin-bottom:0.85rem'></div>" +
+          "<div data-acc-msg style='font-size:0.83rem;margin-bottom:0.6rem;min-height:1.1em'></div>" +
+          "<div style='display:flex;gap:0.5rem;flex-wrap:wrap'>" +
+          "<button type='submit' class='btn btn-primary' data-acc-save>" +
+          tPair("บันทึกข้อมูลลง SQL", "Save Profile to SQL") +
+          "</button>" +
+          "<button type='button' class='btn btn-ghost' data-acc-reset>" +
+          tPair("รีเซ็ตข้อมูลทดลองของอีเมลนี้", "Reset My Workspace") +
+          "</button>" +
+          "</div></form>";
+
+        var form = body.querySelector("[data-acc-form]");
+        var ccSel = form.querySelector("[data-af='country_code']");
+        var prev = body.querySelector("[data-acc-cc-preview]");
+        var msg = body.querySelector("[data-acc-msg]");
+
+        ["full_name", "company_name", "tax_id", "phone", "address"].forEach(function (k) {
+          var el = form.querySelector("[data-af='" + k + "']");
+          if (el) el.value = acct[k] || "";
+        });
+
+        list.forEach(function (c) {
+          var o = document.createElement("option");
+          o.value = c.code;
+          o.textContent =
+            (c.flag || "") +
+            " " +
+            (getLang() === "th" ? c.name_th + " (" + c.name + ")" : c.name) +
+            " · " +
+            c.currency +
+            " · " +
+            c.tax_name +
+            " " +
+            Math.round((c.vat_rate || 0) * 10000) / 100 +
+            "%";
+          ccSel.appendChild(o);
+        });
+        ccSel.value = acct.country_code || "TH";
+        function showPrev() {
+          prev.innerHTML = formatCountryRuleLine(cMap[ccSel.value]);
+        }
+        ccSel.addEventListener("change", showPrev);
+        showPrev();
+
+        form.addEventListener("submit", function (ev) {
+          ev.preventDefault();
+          var payload = { language: getLang() };
+          form.querySelectorAll("[data-af]").forEach(function (el) {
+            payload[el.getAttribute("data-af")] = el.value;
+          });
+          msg.style.color = "rgba(10,10,10,.65)";
+          msg.textContent = tPair("กำลังบันทึกลงฐานข้อมูล SQL…", "Saving to SQL database…");
+          fetch("/api/account/profile", {
+            method: "PUT",
+            headers: authHeaders(),
+            body: JSON.stringify(payload),
+          })
+            .then(function (r) {
+              return r.json().then(function (d) {
+                return { ok: r.ok, d: d };
+              });
+            })
+            .then(function (res) {
+              if (!res.ok) {
+                msg.style.color = "#b42318";
+                msg.textContent = res.d.detail || "Save failed";
+                return;
+              }
+              writeProfileCache(res.d);
+              msg.style.color = "#15803d";
+              msg.textContent = tPair(
+                "บันทึกเรียบร้อย! กำลังอัปเดตข้อมูลทั้งระบบ…",
+                "Saved to SQL! Refreshing workspace…"
+              );
+              setTimeout(function () {
+                window.location.reload();
+              }, 450);
+            })
+            .catch(function (err) {
+              msg.style.color = "#b42318";
+              msg.textContent = String(err);
+            });
+        });
+
+        body.querySelector("[data-acc-reset]").addEventListener("click", function () {
+          if (
+            !confirm(
+              tPair(
+                "รีเซ็ตข้อมูลทดลองทั้งหมดของอีเมลนี้กลับเป็นค่าเริ่มต้นหรือไม่?",
+                "Reset all sandbox data for this email back to starter defaults?"
+              )
+            )
+          )
+            return;
+          fetch("/api/account/reset-workspace", { method: "POST", headers: authHeaders() })
+            .then(function () {
+              window.location.reload();
+            })
+            .catch(function () {});
+        });
+      })
+      .catch(function (err) {
+        var body = modal.querySelector("[data-acc-body]");
+        if (body) body.textContent = String(err);
+      });
+  }
+
   function injectHome() {
     // Guard: never stay on /login or /register in open portfolio sandbox.
     var p = (location.pathname || "/").replace(/\/+$/, "") || "/";
@@ -838,7 +1444,7 @@
       link.style.display = "none";
     });
 
-    // Hide logout buttons cleanly so reviewers never accidentally sign out.
+    // Hide legacy SPA logout button (we provide our own Account + Switch Email controls).
     document.querySelectorAll(".logout-btn").forEach(function (btn) {
       btn.style.display = "none";
     });
@@ -863,13 +1469,50 @@
       badge = document.createElement("div");
       badge.id = "erp-demo-open-badge";
       badge.style.cssText =
-        "margin:0 0.75rem 0.75rem;padding:0.35rem 0.55rem;border:1px solid rgba(10,10,10,.16);background:rgba(10,10,10,.03);color:rgba(10,10,10,.72);font-size:0.74rem;text-align:center;line-height:1.35;border-radius:4px";
+        "margin:0 0.75rem 0.75rem;padding:0.5rem 0.55rem;border:1px solid rgba(10,10,10,.16);background:rgba(10,10,10,.03);color:#0a0a0a;font-size:0.74rem;line-height:1.4;border-radius:4px";
       a.insertAdjacentElement("afterend", badge);
     }
-    badge.textContent = tPair(
-      "โหมดทดลองใช้ · ไม่ต้องล็อกอิน",
-      "Open Sandbox · No Login"
-    );
+
+    var em = getTrialEmail();
+    var c = activeCountrySummary();
+    var prof = readProfileCache();
+    var comp = (prof && prof.account && prof.account.company_name) || "";
+    var taxPct = Math.round(((c.accounting && c.accounting.tax_rate) || 0.07) * 10000) / 100;
+    var taxName = (c.accounting && c.accounting.tax_name) || "VAT";
+
+    badge.innerHTML =
+      "<div style='font-weight:700;word-break:break-all'>" +
+      (em || tPair("ยังไม่เข้าสู่ระบบ", "Not signed in")) +
+      "</div>" +
+      (comp
+        ? "<div style='color:rgba(10,10,10,.65);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" +
+          comp +
+          "</div>"
+        : "") +
+      "<div style='margin:0.3rem 0 0.45rem;font-weight:600'>" +
+      (c.flag || "") +
+      " " +
+      (c.code || "TH") +
+      " · " +
+      (c.currency || "THB") +
+      " · " +
+      taxName +
+      " " +
+      taxPct +
+      "%</div>" +
+      "<div style='display:flex;flex-direction:column;gap:0.3rem'>" +
+      "<button type='button' data-erp-open-account style='width:100%;padding:0.3rem 0.4rem;border:1px solid #0a0a0a;background:#0a0a0a;color:#f4f4f2;font-size:0.74rem;font-weight:600;cursor:pointer'>" +
+      tPair("บัญชีของฉัน / เปลี่ยนประเทศ", "My Account / Country") +
+      "</button>" +
+      "<button type='button' data-erp-signout style='width:100%;padding:0.25rem 0.4rem;border:1px solid rgba(10,10,10,.25);background:#ffffff;color:#0a0a0a;font-size:0.72rem;cursor:pointer'>" +
+      tPair("เปลี่ยนอีเมล / ออกจากระบบ", "Switch Email / Sign Out") +
+      "</button>" +
+      "</div>";
+
+    var openBtn = badge.querySelector("[data-erp-open-account]");
+    if (openBtn) openBtn.onclick = openAccountModal;
+    var outBtn = badge.querySelector("[data-erp-signout]");
+    if (outBtn) outBtn.onclick = signOutTrialUser;
   }
 
   function hideJsonPayloadFields() {
@@ -1577,19 +2220,36 @@
     }
 
     function applyFinLabels() {
+      var c = activeCountrySummary();
+      var acct = c.accounting || {};
+      var taxPct = Math.round((acct.tax_rate || 0.07) * 10000) / 100;
       var title = wrap.querySelector("[data-fin-title]");
       var desc = wrap.querySelector("[data-fin-desc]");
       var label = wrap.querySelector("[data-fin-label]");
       if (title)
-        title.textContent = tPair(
-          "ตารางบันทึกบัญชี (Journal / GL)",
-          "Accounting trail (Journal / GL)"
-        );
+        title.textContent =
+          tPair("ตารางบันทึกบัญชี (Journal / GL)", "Accounting trail (Journal / GL)") +
+          " · " +
+          (c.flag || "") +
+          " " +
+          c.code +
+          " (" +
+          (c.currency || "THB") +
+          ")";
       if (desc)
-        desc.textContent = tPair(
-          "Invoice/Payment จะ Post เข้าสมุดรายวันอัตโนมัติ (Dr/Cr) — กดปุ่มมุมมองด้านล่าง",
-          "Invoices and payments auto-post to the journal (Dr/Cr). Tap a view below."
-        );
+        desc.textContent =
+          (acct.standard || "TFRS") +
+          " · " +
+          (getLang() === "th" ? acct.tax_name_th || acct.tax_name : acct.tax_name || "VAT") +
+          " " +
+          taxPct +
+          "% (" +
+          (acct.tax_filing_form || "PP30") +
+          ") — " +
+          tPair(
+            "Invoice/Payment จะ Post เข้าสมุดรายวันอัตโนมัติ (Dr/Cr)",
+            "Invoices and payments auto-post to the journal (Dr/Cr)."
+          );
       if (label) label.textContent = tPair("มุมมองบัญชี", "Accounting view");
       var map = {
         journal: tPair("สมุดรายวัน", "Journal Entry"),
@@ -2134,15 +2794,28 @@
     }
 
     function renderAutopost(panel) {
+      var c = activeCountrySummary();
+      var cur = c.currency || "THB";
+      var acct = c.accounting || {};
+      var taxName = acct.tax_name || "VAT";
+      var taxPct = Math.round((acct.tax_rate || 0.07) * 10000) / 100;
       panel.innerHTML =
         "<div style='display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))'>" +
         "<div style='padding:0.75rem;border:1px dashed rgba(10,10,10,.35);border-radius:8px'>" +
         "<h4 style='margin:0 0 0.5rem'>" +
         tPair("สร้างใบแจ้งหนี้ + ลงบัญชี", "Create invoice + post JE") +
         "</h4>" +
-        "<p style='font-size:0.8rem;color:rgba(10,10,10,.62);margin:0 0 0.5rem'>Dr AR / Cr Revenue + VAT</p>" +
-        "<label>Customer</label><input data-ap-cust value='Demo Customer' />" +
-        "<label>Subtotal (THB)</label><input data-ap-amt type='number' value='10000' step='0.01' />" +
+        "<p style='font-size:0.8rem;color:rgba(10,10,10,.62);margin:0 0 0.5rem'>Dr AR / Cr Revenue + " +
+        taxName +
+        " " +
+        taxPct +
+        "%</p>" +
+        "<label>" +
+        tPair("ลูกค้า", "Customer") +
+        "</label><input data-ap-cust value='Demo Customer' />" +
+        "<label>Subtotal (" +
+        cur +
+        ")</label><input data-ap-amt type='number' value='10000' step='0.01' />" +
         "<div style='margin-top:0.5rem'><button type='button' class='btn btn-primary' data-ap-create>" +
         tPair("สร้าง + Post", "Create + Post") +
         "</button></div>" +
@@ -2347,24 +3020,37 @@
     }
 
     function applyHrLabels() {
+      var c = activeCountrySummary();
+      var lab = c.labor || {};
+      var ss = lab.social_security || {};
       var title = wrap.querySelector("[data-hr-title]");
       var desc = wrap.querySelector("[data-hr-desc]");
       var label = wrap.querySelector("[data-hr-label]");
       if (title)
-        title.textContent = tPair(
-          "Payroll TH + Leave Balance",
-          "Payroll TH + Leave Balance"
-        );
+        title.textContent =
+          "Payroll " +
+          (c.flag || "") +
+          " " +
+          (c.code || "TH") +
+          " (" +
+          (c.currency || "THB") +
+          ") + " +
+          tPair("วันลาคงเหลือ", "Leave Balance");
       if (desc)
-        desc.textContent = tPair(
-          "gross → SSO 5% → WHT → หักขาด/สาย → net · วันลาคงเหลือต่อคน",
-          "gross → SSO 5% → WHT → absent/late → net · leave balance per employee"
-        );
+        desc.textContent =
+          (getLang() === "th" ? lab.law_name_th || lab.law_name : lab.law_name || "") +
+          " · " +
+          (lab.standard_hours_per_week || 48) +
+          tPair(" ชม./สัปดาห์ · OT ", "h/wk · OT ") +
+          (lab.overtime_multiplier || 1.5) +
+          "x · " +
+          (getLang() === "th" ? ss.name_th || ss.name_en : ss.name_en || "SS") +
+          " → WHT → Net";
       if (label) label.textContent = tPair("มุมมอง HR", "HR view");
       var map = {
         payslip: tPair("สลิปเงินเดือน", "Payslip"),
         balances: tPair("วันลาคงเหลือ", "Leave balance"),
-        run: tPair("รันเงินเดือน (TH)", "Run payroll (TH)"),
+        run: tPair("รันเงินเดือน (" + (c.code || "TH") + ")", "Run payroll (" + (c.code || "TH") + ")"),
       };
       wrap.querySelectorAll("[data-hr-tab]").forEach(function (b) {
         var id = b.getAttribute("data-hr-tab");
@@ -3329,6 +4015,10 @@
       var doRebuild = !!(force || langChanged);
       document.documentElement.lang = lang;
       injectLangToggle();
+      ensureEmailLoginGate(doRebuild);
+      if (isTrialSignedIn() && !readProfileCache()) {
+        syncProfileFromServer();
+      }
       injectHome();
       hideJsonPayloadFields();
       enhanceStockManualHint();
