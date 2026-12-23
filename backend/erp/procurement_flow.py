@@ -346,6 +346,36 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
         if i < 2:
             published = False
             st = "quoting"
+        bids_list = _three_bids(base, channel="board" if published else "invite")
+        compliant_bids = [b for b in bids_list if b.get("tor_compliant")]
+        win_bid = min(compliant_bids, key=lambda x: float(x["amount"])) if compliant_bids else bids_list[0]
+        has_award = st in (
+            "awaiting_manager_award",
+            "award_approved",
+            "doc_issued",
+            "delivered",
+            "awaiting_invoice",
+            "ap_posted",
+        )
+        award_obj = (
+            {
+                "evaluated_at": _now(),
+                "median_price": round(float(base), 2),
+                "market_median": round(float(base), 2) if is_mid else None,
+                "compliant_count": len(compliant_bids),
+                "bid_count": len(bids_list),
+                "winner_bid_id": win_bid["id"],
+                "winner_vendor_id": win_bid["vendor_id"],
+                "winner_vendor_name": win_bid["vendor_name"],
+                "winner_amount": float(win_bid["amount"]),
+                "rationale_th": (
+                    f"AI คัดผู้เสนอที่ตรงตาม TOR และราคาต่ำสุด "
+                    f"({win_bid['vendor_name']} @ {float(win_bid['amount']):,.0f} THB)"
+                ),
+            }
+            if has_award
+            else None
+        )
         row = {
             "id": tid,
             "title": f"{'งบกลาง' if is_mid else 'งบสูง'} #{i + 1:02d} — {s['name']}",
@@ -370,7 +400,7 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
             "status": st,
             "invitees": ven_ids,
             "min_quotes": 3,
-            "bids": _three_bids(base, channel="board" if published else "invite"),
+            "bids": bids_list,
             "market_research": (
                 {
                     "researched_at": _now(),
@@ -393,17 +423,17 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
                 "closes_at": _now() if published else None,
                 "url_path": f"/procurement/board/{tid}",
             },
-            "ai_award": None,
+            "ai_award": award_obj,
             "manager_award_approved": st in ("award_approved", "doc_issued", "delivered", "awaiting_invoice", "ap_posted"),
             "manager_award_by": "procurement_manager" if st in ("award_approved", "doc_issued", "delivered", "awaiting_invoice", "ap_posted") else None,
             "document": (
                 {
-                    "type": "po" if budget < CONTRACT_THB else "contract",
-                    "number": f"{'PO' if budget < CONTRACT_THB else 'CT'}-MOCK-{i + 1:04d}",
-                    "amount": round(base, 2),
+                    "type": "po" if float(win_bid["amount"]) < CONTRACT_THB else "contract",
+                    "number": f"{'PO' if float(win_bid['amount']) < CONTRACT_THB else 'CT'}-MOCK-{i + 1:04d}",
+                    "amount": float(win_bid["amount"]),
                     "currency": "THB",
-                    "vendor_id": ven_ids[1],
-                    "vendor_name": next(v["name"] for v in VENDOR_REGISTRY if v["id"] == ven_ids[1]),
+                    "vendor_id": win_bid["vendor_id"],
+                    "vendor_name": win_bid["vendor_name"],
                     "issued_at": _now(),
                     "status": "issued",
                     "note_th": "เอกสาร mock สำหรับทดสอบ",
@@ -472,6 +502,12 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
         amt = 1_000 + (i * 173) % 9_000
         pid = f"petty-{101 + i}"
         status = "pending_clearance" if i < 8 else "cleared"
+        if status == "cleared":
+            hist_m = ((i - 8) % 11) + 1
+            hist_d = ((i - 8) % 25) + 1
+            purchased_at = f"2026-{hist_m:02d}-{hist_d:02d}T09:00:00Z"
+        else:
+            purchased_at = _now()
         purchases.append(
             {
                 "id": pid,
@@ -482,7 +518,7 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
                 "amount": float(amt),
                 "receipt_no": f"RC-{8801 + i}",
                 "vendor_name": VENDOR_REGISTRY[i % n]["name"] if i % 3 else f"ร้านเงินสด #{i + 1}",
-                "purchased_at": _now(),
+                "purchased_at": purchased_at,
                 "status": status,
                 "cleared_batch_id": f"clear-{(i // 2) + 1:03d}" if status == "cleared" else None,
                 "scan_complete": True,
@@ -499,6 +535,8 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
     purchases[1]["receipt_no"] = "RC-8802"
     purchases[1]["status"] = "pending_clearance"
     purchases[1]["cleared_batch_id"] = None
+
+    pending_init_sum = sum(float(p["amount"]) for p in purchases if p["status"] == "pending_clearance")
 
     clearance_batches = []
     for i in range(n):
@@ -541,7 +579,8 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
 
     PETTY_CASH = {
         "float_thb": PETTY_FLOAT_THB,
-        "balance_thb": PETTY_FLOAT_THB - 8_500,
+        "balance_thb": round(max(0.0, PETTY_FLOAT_THB - pending_init_sum), 2),
+        "in_clearance_thb": 0.0,
         "per_bill_max_thb": PETTY_MAX_THB,
         "currency": "THB",
         "purchases": purchases,
@@ -549,25 +588,29 @@ def reset_flow(vendors: list[dict[str, Any]], skus: list[dict[str, Any]]) -> Non
         "month_reconciles": month_reconciles,
     }
 
-    # Vendor invoices (≥50)
+    # Vendor invoices (≥50) — attach only to tenders that have completed delivery
+    invoicable_tenders = [
+        t for t in TENDERS if t.get("status") in ("delivered", "awaiting_invoice", "ap_posted")
+    ] or TENDERS[2:]
     VENDOR_INVOICES = []
     for i in range(n):
-        t = TENDERS[i % len(TENDERS)]
+        t = invoicable_tenders[i % len(invoicable_tenders)]
+        aw = t.get("ai_award") or {}
         winner = (t.get("bids") or [{}])[1 if len(t.get("bids") or []) > 1 else 0]
-        amount = float(winner.get("amount") or t.get("budget") or 10_000)
+        amount = float(aw.get("winner_amount") or winner.get("amount") or t.get("budget") or 10_000)
         VENDOR_INVOICES.append(
             {
                 "id": f"vinv-{101 + i}",
                 "tender_id": t["id"],
-                "vendor_id": winner.get("vendor_id"),
-                "vendor_name": winner.get("vendor_name") or VENDOR_REGISTRY[i % n]["name"],
+                "vendor_id": aw.get("winner_vendor_id") or winner.get("vendor_id"),
+                "vendor_name": aw.get("winner_vendor_name") or winner.get("vendor_name") or VENDOR_REGISTRY[i % n]["name"],
                 "number": f"INV-V-{1001 + i}",
                 "amount": amount,
                 "currency": "THB",
                 "submitted_at": _now(),
-                "status": ["pending_procurement_check", "sent_to_accounting", "rejected"][i % 3],
-                "ap_posted": i % 3 == 1,
-                "ap_ref": f"AP-INV-V-{1001 + i}" if i % 3 == 1 else None,
+                "status": "sent_to_accounting" if t.get("status") == "ap_posted" else ["pending_procurement_check", "sent_to_accounting", "rejected"][i % 3],
+                "ap_posted": t.get("status") == "ap_posted" or i % 3 == 1,
+                "ap_ref": f"AP-INV-V-{1001 + i}" if (t.get("status") == "ap_posted" or i % 3 == 1) else None,
                 "scan_complete": True,
                 "physical_original_pending": i % 2 == 0,
             }
@@ -834,8 +877,10 @@ def create_tender(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("budget_out_of_range")
     prefix = "tender-mid" if band == "mid_value" else "tender-hv"
     tid = f"{prefix}-{_next('tender')}"
-    kind = str(body.get("kind") or "goods")
-    if kind not in ("goods", "hire"):
+    kind = str(body.get("kind") or "goods").lower()
+    if kind in ("services", "service", "hire"):
+        kind = "hire"
+    else:
         kind = "goods"
     row = {
         "id": tid,
@@ -1329,7 +1374,13 @@ def submit_vendor_invoice(tender_id: str, body: dict[str, Any]) -> dict[str, Any
         raise ValueError("tender_not_found")
     if not (t.get("delivery") or {}).get("manager_approved"):
         raise ValueError("delivery_not_approved")
-    amount = float(body.get("amount") or (t.get("ai_award") or {}).get("winner_amount") or 0)
+    amount = float(
+        body.get("amount")
+        or (t.get("ai_award") or {}).get("winner_amount")
+        or (t.get("document") or {}).get("amount")
+        or t.get("budget")
+        or 0
+    )
     # Scan tax invoice / receipt into system (physical may follow later)
     docs_in = body.get("documents") or []
     if not docs_in and body.get("auto_scan", True):
@@ -1364,8 +1415,10 @@ def submit_vendor_invoice(tender_id: str, body: dict[str, Any]) -> dict[str, Any
     inv = {
         "id": f"vinv-{_next('inv')}",
         "tender_id": tender_id,
-        "vendor_id": (t.get("ai_award") or {}).get("winner_vendor_id"),
-        "vendor_name": (t.get("ai_award") or {}).get("winner_vendor_name"),
+        "vendor_id": (t.get("ai_award") or {}).get("winner_vendor_id")
+        or (t.get("document") or {}).get("vendor_id"),
+        "vendor_name": (t.get("ai_award") or {}).get("winner_vendor_name")
+        or (t.get("document") or {}).get("vendor_name"),
         "number": str(body.get("number") or f"INV-V-{_next('inv')}"),
         "amount": amount,
         "currency": "THB",
@@ -1701,6 +1754,9 @@ def petty_submit_clearance(body: dict[str, Any] | None = None) -> dict[str, Any]
     for p in pending:
         p["status"] = "cleared"
         p["cleared_batch_id"] = batch["id"]
+    PETTY_CASH["in_clearance_thb"] = round(
+        float(PETTY_CASH.get("in_clearance_thb") or 0.0) + total, 2
+    )
     PETTY_CASH.setdefault("clearance_batches", []).insert(0, batch)
     ACCOUNTING_ALERTS.insert(
         0,
@@ -1725,21 +1781,22 @@ def petty_submit_clearance(body: dict[str, Any] | None = None) -> dict[str, Any]
 
 
 def petty_month_reconcile(body: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Month-end expense reconciliation for petty cash float."""
+    """Month-end expense reconciliation for petty cash float (imprest formula)."""
     global PETTY_CASH
     body = body or {}
     month = str(body.get("month") or _now()[:7])  # YYYY-MM
     float_thb = float(PETTY_CASH.get("float_thb") or PETTY_FLOAT_THB)
     balance = float(PETTY_CASH.get("balance_thb") or 0)
-    purchases = [
-        p
-        for p in PETTY_CASH.get("purchases", [])
-        if str(p.get("purchased_at") or "").startswith(month) and p.get("status") != "void"
+    in_clearance = float(PETTY_CASH.get("in_clearance_thb") or 0)
+    all_purchases = [p for p in PETTY_CASH.get("purchases", []) if p.get("status") != "void"]
+    month_purchases = [
+        p for p in all_purchases if str(p.get("purchased_at") or "").startswith(month)
     ]
-    spent = sum(float(p["amount"]) for p in purchases)
-    pending = [p for p in purchases if p.get("status") == "pending_clearance"]
-    cleared = [p for p in purchases if p.get("status") == "cleared"]
-    expected_balance = float_thb - spent
+    pending = [p for p in all_purchases if p.get("status") == "pending_clearance"]
+    cleared = [p for p in month_purchases if p.get("status") == "cleared"]
+    pending_amt = sum(float(p["amount"]) for p in pending)
+    spent = sum(float(p["amount"]) for p in month_purchases)
+    expected_balance = round(float_thb - pending_amt - in_clearance, 2)
     ok = abs(expected_balance - balance) < 0.01 and len(pending) == 0
     row = {
         "id": f"recon-{_next('recon')}",
@@ -1747,9 +1804,9 @@ def petty_month_reconcile(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "reconciled_at": _now(),
         "float_thb": float_thb,
         "balance_thb": balance,
-        "spent_thb": spent,
+        "spent_thb": round(spent, 2),
         "expected_balance_thb": expected_balance,
-        "purchase_count": len(purchases),
+        "purchase_count": len(month_purchases),
         "cleared_count": len(cleared),
         "pending_count": len(pending),
         "balanced": ok,
@@ -1758,7 +1815,11 @@ def petty_month_reconcile(body: dict[str, Any] | None = None) -> dict[str, Any]:
             or (
                 "กระทบยอดค่าใช้จ่ายสิ้นเดือนครบถ้วน"
                 if ok
-                else "ยังมียอดค้างเคลียร์หรือยอดไม่ตรง — ตรวจสอบบิล/ใบเสร็จ"
+                else (
+                    f"ยังมียอดค้างเคลียร์ {len(pending)} รายการ ({pending_amt:,.0f} THB) — กดส่งบิลเคลียร์บัญชีก่อน"
+                    if pending
+                    else "ยอดเงินสดยืมไม่ตรงวงเงิน — ตรวจสอบบิล/ใบเสร็จหรือเติมเงินสดยืม"
+                )
             )
         ),
         "status": "balanced" if ok else "variance",
@@ -1773,12 +1834,19 @@ def refill_petty_cash(body: dict[str, Any] | None = None) -> dict[str, Any]:
     body = body or {}
     target = float(body.get("float_thb") or PETTY_CASH.get("float_thb") or PETTY_FLOAT_THB)
     before = float(PETTY_CASH.get("balance_thb") or 0)
+    pending_amt = sum(
+        float(p["amount"])
+        for p in PETTY_CASH.get("purchases", [])
+        if p.get("status") == "pending_clearance"
+    )
+    after = round(max(0.0, target - pending_amt), 2)
     PETTY_CASH["float_thb"] = target
-    PETTY_CASH["balance_thb"] = target
+    PETTY_CASH["balance_thb"] = after
+    PETTY_CASH["in_clearance_thb"] = 0.0
     return {
         "before_thb": before,
-        "after_thb": target,
-        "topped_up_thb": target - before,
+        "after_thb": after,
+        "topped_up_thb": round(after - before, 2),
         "at": _now(),
     }
 
@@ -1798,7 +1866,7 @@ def snapshot_state() -> dict[str, Any]:
 
 
 def restore_state(state: dict[str, Any]) -> None:
-    """Restore procurement_flow runtime state from a per-email SQL snapshot."""
+    """Restore procurement_flow runtime state from a per-email SQL snapshot (with self-healing)."""
     global VENDOR_REGISTRY, TENDERS, PUBLIC_BOARD, ACCOUNTING_ALERTS, VENDOR_INVOICES, PETTY_CASH, PROC_DOCUMENTS, _seq
     VENDOR_REGISTRY = deepcopy(state.get("VENDOR_REGISTRY") or [])
     TENDERS = deepcopy(state.get("TENDERS") or [])
@@ -1808,3 +1876,62 @@ def restore_state(state: dict[str, Any]) -> None:
     PETTY_CASH = deepcopy(state.get("PETTY_CASH") or {})
     PROC_DOCUMENTS = deepcopy(state.get("PROC_DOCUMENTS") or [])
     _seq = deepcopy(state.get("_seq") or _seq)
+
+    # Self-heal legacy SQL snapshots created before ai_award / baseline scan fixes
+    if isinstance(PETTY_CASH, dict):
+        PETTY_CASH.setdefault("in_clearance_thb", 0.0)
+    award_statuses = {
+        "awaiting_manager_award",
+        "award_approved",
+        "awaiting_manager_doc",
+        "doc_issued",
+        "accepted_pending_manager",
+        "delivered",
+        "awaiting_invoice",
+        "invoice_received",
+        "ap_posted",
+    }
+    doc_index = {(d.get("case_id"), d.get("doc_type")) for d in PROC_DOCUMENTS}
+    for t in TENDERS:
+        if t.get("status") in award_statuses and not t.get("ai_award") and t.get("bids"):
+            bids_list = t["bids"]
+            compliant = [b for b in bids_list if b.get("tor_compliant")]
+            win = min(compliant, key=lambda x: float(x["amount"])) if compliant else bids_list[0]
+            t["ai_award"] = {
+                "evaluated_at": t.get("updated_at") or _now(),
+                "median_price": float(win["amount"]),
+                "market_median": (t.get("market_research") or {}).get("market_median"),
+                "compliant_count": len(compliant),
+                "bid_count": len(bids_list),
+                "winner_bid_id": win["id"],
+                "winner_vendor_id": win["vendor_id"],
+                "winner_vendor_name": win["vendor_name"],
+                "winner_amount": float(win["amount"]),
+                "rationale_th": f"AI คัดผู้เสนอที่ตรงตาม TOR และราคาต่ำสุด ({win['vendor_name']} @ {float(win['amount']):,.0f} THB)",
+            }
+        for dt in ("pr", "tor"):
+            if (t.get("id"), dt) not in doc_index:
+                register_document(
+                    {
+                        "case_kind": "tender",
+                        "case_id": t["id"],
+                        "doc_type": dt,
+                        "filename": f"{dt.upper()}-{t['id']}.pdf",
+                        "source": "system",
+                    }
+                )
+                doc_index.add((t.get("id"), dt))
+    for p_item in (PETTY_CASH.get("purchases") or []):
+        if p_item.get("status") == "pending_clearance":
+            for dt in ("pr", "tor", "receipt"):
+                if (p_item.get("id"), dt) not in doc_index:
+                    register_document(
+                        {
+                            "case_kind": "petty",
+                            "case_id": p_item["id"],
+                            "doc_type": dt,
+                            "filename": f"{dt.upper()}-{p_item['id']}.pdf",
+                            "source": "system",
+                        }
+                    )
+                    doc_index.add((p_item.get("id"), dt))

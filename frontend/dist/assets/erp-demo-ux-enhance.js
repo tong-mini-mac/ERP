@@ -569,7 +569,9 @@
     "ใบเสร็จ": "Receipt",
     "ใบ PR": "PR",
     "เสนอผ่านบอร์ดสาธารณะ": "Submitted via public board",
-    "ตรวจรับตาม TOR": "Inspected per TOR"
+    "ตรวจรับตาม TOR": "Inspected per TOR",
+    " (ภ.พ.30)": "",
+    " (กรมสรรพากร)": ""
   };
 
   // 3) Dynamic regex rules for interpolated Thai templates from SPA/API.
@@ -3435,9 +3437,10 @@
       tPair("บัญชีรับตัวจริง", "Accounting Confirm Originals") +
       "</button>" +
       "</div>" +
-      "<div id='erp-hv-meta' style='font-size:.8rem;color:#64748b;margin-bottom:10px'></div>" +
-      "<div id='erp-hv-actions' style='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px'></div>" +
-      "<div id='erp-hv-msg' style='min-height:1.2em;margin-bottom:10px;color:#15803d;font-weight:600;font-size:.88rem'></div>" +
+      "<div id='erp-hv-meta' style='font-size:.8rem;color:#64748b;margin-bottom:8px'></div>" +
+      "<div id='erp-hv-next' style='display:none;font-size:.84rem;padding:7px 10px;margin-bottom:10px;background:#f8fafc;border-left:3px solid #0a0a0a;color:#0a0a0a'></div>" +
+      "<div id='erp-hv-actions' style='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px'></div>" +
+      "<div id='erp-hv-msg' style='display:none;margin-bottom:10px;padding:7px 10px;font-weight:600;font-size:.86rem'></div>" +
       "<div id='erp-hv-view'></div>" +
       "<details style='margin-top:0.85rem;font-size:0.8rem;color:rgba(10,10,10,.6)'>" +
       "<summary style='cursor:pointer;user-select:none'>" +
@@ -3458,6 +3461,7 @@
     var out = box.querySelector("#erp-hv-out");
     var view = box.querySelector("#erp-hv-view");
     var meta = box.querySelector("#erp-hv-meta");
+    var nextHint = box.querySelector("#erp-hv-next");
     var actions = box.querySelector("#erp-hv-actions");
 
     function esc(s) {
@@ -3498,15 +3502,20 @@
         balanced: [tPair("สมดุล", "Balanced"), "ok"],
         variance: [tPair("มียอดค้าง/ไม่ตรง", "Variance"), "warn"],
         received: [tPair("รับ PR+TOR", "PR+TOR Received"), ""],
+        market_researched: [tPair("เช็กราคาตลาดแล้ว", "Market Researched"), "warn"],
         quoting: [tPair("กำลังขอใบเสนอราคา", "Quoting"), "warn"],
         board_open: [tPair("เปิดบอร์ดสาธารณะ", "Public Board Open"), "warn"],
         evaluated: [tPair("AI ประเมินแล้ว", "AI Evaluated"), "warn"],
         awaiting_manager_award: [tPair("รอผู้จัดการอนุมัติผู้ชนะ", "Awaiting Manager Award"), "warn"],
         award_approved: [tPair("อนุมัติผู้ชนะแล้ว", "Award Approved"), "ok"],
         award_rejected: [tPair("ไม่อนุมัติผู้ชนะ", "Award Rejected"), "bad"],
+        awaiting_manager_doc: [tPair("รอผู้จัดการอนุมัติสัญญา", "Awaiting Contract Approval"), "warn"],
         doc_issued: [tPair("ออก PO/สัญญาแล้ว", "PO/Contract Issued"), "ok"],
+        doc_rejected: [tPair("ไม่อนุมัติเอกสาร", "Document Rejected"), "bad"],
         contract_pending_approval: [tPair("รออนุมัติสัญญา", "Contract Pending Approval"), "warn"],
+        accepted_pending_manager: [tPair("เจ้าหน้าที่ตรวจรับแล้ว รอผู้จัดการ", "Officer Received · Awaiting Manager"), "warn"],
         awaiting_delivery_approval: [tPair("รอผู้จัดการอนุมัติรับของ", "Awaiting Receipt Approval"), "warn"],
+        delivery_rejected: [tPair("ปฏิเสธการรับของ", "Delivery Rejected"), "bad"],
         delivered: [tPair("ตรวจรับแล้ว", "Delivered"), "ok"],
         awaiting_invoice: [tPair("รอใบแจ้งหนี้", "Awaiting Invoice"), "warn"],
         invoice_received: [tPair("รับใบแจ้งหนี้แล้ว", "Invoice Received"), "warn"],
@@ -3762,13 +3771,16 @@
           ];
           var orderMap = {
             received: 0,
+            market_researched: 0,
             quoting: 1,
             board_open: 2,
             evaluated: 3,
             awaiting_manager_award: 3,
             award_approved: 4,
+            awaiting_manager_doc: 5,
             doc_issued: 5,
             contract_pending_approval: 5,
+            accepted_pending_manager: 6,
             awaiting_delivery_approval: 6,
             delivered: 6,
             awaiting_invoice: 6,
@@ -3961,6 +3973,7 @@
           if (chosen && lastSnapshot) {
             lastSnapshot.selected_tender = chosen;
             renderView(lastSnapshot);
+            syncActionStates(lastSnapshot);
             show(lastSnapshot);
           }
         });
@@ -3970,8 +3983,357 @@
     function show(obj) {
       out.textContent = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
     }
-    function setMsg(t) {
-      msg.textContent = t || "";
+
+    function formatProcError(err) {
+      var raw = String((err && err.message) || err || "").trim();
+      if (raw.indexOf("scan_required:") === 0) {
+        var missing = raw.slice("scan_required:".length);
+        return tPair(
+          "ต้องสแกนเอกสารก่อน: " + missing + " (กดปุ่ม 0) สแกนเอกสาร)",
+          "Required document scan missing: " + mapString(missing, true) + " (click 0) Scan first)"
+        );
+      }
+      var dict = {
+        document_missing: tPair(
+          "ยังไม่ได้ออก PO/สัญญา — กรุณากด '5) ออก PO/สัญญา' ก่อน",
+          "No PO/Contract issued yet — click '5) Issue PO / Contract' first."
+        ),
+        document_not_ready: tPair(
+          "เอกสาร PO/สัญญายังไม่พร้อมตรวจรับ — กรุณาออกและอนุมัติเอกสารก่อน",
+          "PO/Contract is not ready for receiving — issue and approve the document first."
+        ),
+        delivery_missing: tPair(
+          "ยังไม่มีการบันทึกตรวจรับ — กรุณากด '6) เจ้าหน้าที่ตรวจรับ' ก่อน",
+          "No delivery recorded yet — click '6) Officer Receive Goods' first."
+        ),
+        delivery_not_approved: tPair(
+          "ยังไม่ได้อนุมัติตรวจรับสินค้า — กรุณากด '6) เจ้าหน้าที่ตรวจรับ' และ '6) ผู้จัดการอนุมัติรับ' ก่อน",
+          "Delivery not approved yet — complete '6) Officer Receive Goods' and '6) Manager Approve Receipt' first."
+        ),
+        evaluate_first: tPair(
+          "ยังไม่ได้ประเมินใบเสนอราคา — กรุณากด '4) AI พิจารณา' ก่อน",
+          "Bids not evaluated yet — click '4) AI Evaluate' first."
+        ),
+        manager_award_required: tPair(
+          "ผู้จัดการยังไม่อนุมัติผู้ชนะ — กรุณากด '4) ผู้จัดการอนุมัติผู้ชนะ' ก่อน",
+          "Manager has not approved the winner yet — click '4) Manager Approve Winner' first."
+        ),
+        market_research_required: tPair(
+          "งบกลางต้องเช็กราคากลางออนไลน์ก่อน — กรุณากด '2) ค้นหาราคาตลาดออนไลน์'",
+          "Mid-budget tenders require online price research — click '2) Online Market Price Research' first."
+        ),
+        need_at_least_3_quotes: tPair(
+          "ต้องมีใบเสนอราคาอย่างน้อย 3 ราย — กรุณากด 'เสนอราคา (บอร์ด)' เพิ่มให้ครบ 3 รายก่อน",
+          "At least 3 quotes are required — click 'Submit Bid (Board)' until ≥3 quotes are recorded."
+        ),
+        bidding_closed: tPair(
+          "ปิดรับใบเสนอราคาแล้ว (โครงการผ่านขั้นเสนอราคาไปแล้ว)",
+          "Bidding is closed — this tender has already moved past the quoting stage."
+        ),
+        no_pending_receipts: tPair(
+          "ไม่มีบิลเงินสดยืมที่รอเคลียร์ในขณะนี้",
+          "There are no pending petty cash receipts to clear right now."
+        ),
+        insufficient_petty_cash_balance: tPair(
+          "ยอดเงินสดยืมคงเหลือไม่พอ — กรุณาส่งเคลียร์และกด 'เติมเงินสดยืม → 50,000' ก่อน",
+          "Insufficient petty cash balance — submit clearance and click 'Refill Petty Float → 50,000' first."
+        ),
+        amount_exceeds_10000_use_mid_or_high_flow: tPair(
+          "ยอดเกิน 10,000 บาท — กรุณาใช้แท็บ B) 10k–100k หรือ C) >100k",
+          "Amount exceeds 10,000 THB — use Band B (10k–100k) or Band C (>100k)."
+        ),
+        amount_mismatch: tPair(
+          "ยอดใบแจ้งหนี้ไม่ตรงกับยอดที่อนุมัติ (คลาดเคลื่อนเกิน 1%)",
+          "Vendor invoice amount does not match the awarded amount (>1% variance)."
+        ),
+        invoice_not_found: tPair(
+          "ไม่พบใบแจ้งหนี้ของโครงการนี้ — กรุณากด '8) สแกนใบแจ้งหนี้/ใบกำกับ' ก่อน",
+          "No vendor invoice found for this tender — click '8) Scan Vendor Invoice / Tax Inv' first."
+        ),
+        no_compliant_bid: tPair(
+          "ไม่มีใบเสนอราคาที่ผ่านเกณฑ์ TOR",
+          "No TOR-compliant bids available to award."
+        ),
+        nothing_to_receive: tPair(
+          "ไม่มีเอกสารตัวจริงที่อยู่ระหว่างจัดส่งให้บัญชี",
+          "No physical original documents are currently in transit to accounting."
+        ),
+        tender_not_found: tPair("ไม่พบโครงการที่เลือก", "Selected tender not found."),
+        vendor_not_found: tPair("ไม่พบข้อมูลผู้ขาย", "Vendor not found."),
+        vendors_required: tPair("กรุณาลงทะเบียนผู้ขายก่อน", "Please register at least one vendor first."),
+      };
+      return dict[raw] || raw;
+    }
+
+    function setMsg(t, isError) {
+      if (!t) {
+        msg.style.display = "none";
+        msg.textContent = "";
+        return;
+      }
+      msg.style.display = "block";
+      if (isError) {
+        msg.style.color = "#b42318";
+        msg.style.background = "#fef2f2";
+        msg.style.borderLeft = "3px solid #dc2626";
+      } else {
+        msg.style.color = "#15803d";
+        msg.style.background = "#f0fdf4";
+        msg.style.borderLeft = "3px solid #16a34a";
+      }
+      msg.textContent = t;
+    }
+
+    function findTenderPendingInvoice(snap, tid) {
+      var invs = (snap && snap.vendor_invoices) || [];
+      return invs.find(function (inv) {
+        return inv.tender_id === tid && inv.status === "pending_procurement_check";
+      });
+    }
+
+    function setBtnState(btn, enabled, primary, tip, doneMark) {
+      if (!btn) return;
+      if (!btn.getAttribute("data-orig-label")) {
+        btn.setAttribute("data-orig-label", btn.textContent);
+      }
+      var baseLbl = btn.getAttribute("data-orig-label");
+      btn.textContent = (doneMark ? "✓ " : "") + baseLbl;
+      btn.disabled = !enabled;
+      btn.title = tip || "";
+      btn.className = primary && enabled ? "btn btn-primary" : "btn";
+      btn.style.opacity = enabled ? "1" : "0.42";
+      btn.style.cursor = enabled ? "pointer" : "not-allowed";
+    }
+
+    function syncActionStates(snap) {
+      if (!snap) return;
+      var docs = snap.documents || {};
+      var petty = snap.petty_cash || {};
+      var t = snap.selected_tender;
+
+      // Top bar physical original buttons
+      setBtnState(
+        box.querySelector("[data-hv='sendPhys']"),
+        (docs.pending_physical_send || 0) > 0,
+        false,
+        (docs.pending_physical_send || 0) > 0
+          ? tPair("ส่งเอกสารตัวจริงให้บัญชี", "Send physical original to accounting")
+          : tPair("ไม่มีเอกสารรอส่งตัวจริง", "No originals pending delivery"),
+        false
+      );
+      setBtnState(
+        box.querySelector("[data-hv='recvPhys']"),
+        (docs.in_transit_to_accounting || 0) > 0,
+        (docs.in_transit_to_accounting || 0) > 0,
+        (docs.in_transit_to_accounting || 0) > 0
+          ? tPair("ยืนยันบัญชีรับเอกสารตัวจริงแล้ว", "Confirm accounting received physical original")
+          : tPair("กด 'ส่งตัวจริง → บัญชี' ก่อน", "Click 'Send Originals → Accounting' first"),
+        false
+      );
+
+      if (band === "petty") {
+        var pendCount = Number(petty.pending_clearance_count || 0);
+        var bal = Number(petty.balance_thb || 0);
+        var flt = Number(petty.float_thb || 50000);
+        setBtnState(actions.querySelector("[data-hv='scanPetty']"), true, false, "", false);
+        setBtnState(actions.querySelector("[data-hv='pettyBuy']"), bal > 0, pendCount === 0, bal <= 0 ? tPair("วงเงินหมด — เคลียร์และเติมเงินก่อน", "Float depleted — clear and refill first") : "", false);
+        setBtnState(
+          actions.querySelector("[data-hv='pettyClear']"),
+          pendCount > 0,
+          pendCount > 0,
+          pendCount > 0 ? "" : tPair("ไม่มีบิลรอเคลียร์ในขณะนี้", "No pending receipts to clear"),
+          pendCount === 0
+        );
+        setBtnState(actions.querySelector("[data-hv='pettyRecon']"), true, pendCount === 0 && bal < flt, "", false);
+        setBtnState(
+          actions.querySelector("[data-hv='pettyRefill']"),
+          bal < flt,
+          pendCount === 0 && bal < flt,
+          bal >= flt ? tPair("เงินสดยืมเต็มวงเงินแล้ว", "Petty float is already full") : "",
+          bal >= flt
+        );
+        if (nextHint) {
+          nextHint.style.display = "block";
+          nextHint.innerHTML =
+            "<b>" +
+            tPair("ขั้นตอนถัดไป: ", "Next step: ") +
+            "</b>" +
+            (pendCount > 0
+              ? tPair(
+                  "มีบิลรอเคลียร์ " + pendCount + " รายการ — กด <b>3) ส่งบิลเคลียร์บัญชี</b> หรือบันทึกซื้อเพิ่ม",
+                  pendCount + " receipt(s) pending clearance — click <b>3) Submit Clearance to Accounting</b> or record a new purchase."
+                )
+              : bal < flt
+                ? tPair(
+                    "เคลียร์บิลครบแล้ว — กด <b>4) กระทบยอดสิ้นเดือน</b> และ <b>เติมเงินสดยืม → 50,000</b>",
+                    "All receipts cleared — click <b>4) Month-End Reconcile</b> and <b>Refill Petty Float → 50,000</b>."
+                  )
+                : tPair(
+                    "วงเงินสดยืมพร้อมใช้งาน 50,000 THB — กด <b>1–2) PR+TOR ซื้อเงินสด</b> เพื่อเริ่มรายการใหม่",
+                    "Petty cash float ready (50,000 THB) — click <b>1–2) PR + TOR Cash Purchase</b> to start a new entry."
+                  ));
+        }
+        return;
+      }
+
+      // Band B (mid) & Band C (high) state machine
+      if (!t) {
+        if (nextHint) nextHint.style.display = "none";
+        return;
+      }
+      var st = String(t.status || "received");
+      var bidsCount = (t.bids || []).length;
+      var hasMarket = !!(t.market_research && t.market_research.market_median);
+      var hasAward = !!(t.ai_award && (t.ai_award.winner_bid_id || t.ai_award.recommended_bid_id));
+      var awardOk = !!t.manager_award_approved;
+      var doc = t.document || null;
+      var isContractPending = !!(doc && doc.type === "contract" && doc.status === "awaiting_manager");
+      var docReady = !!(doc && doc.status === "issued");
+      var del = t.delivery || null;
+      var delOk = !!(del && del.manager_approved);
+      var pendInv = findTenderPendingInvoice(snap, t.id);
+      var apDone = st === "ap_posted";
+      var canBid = st === "received" || st === "market_researched" || st === "quoting" || st === "board_open";
+      var isMid = band === "mid";
+
+      setBtnState(actions.querySelector("[data-hv='scanTender']"), true, false, "", true);
+      setBtnState(actions.querySelector("[data-hv='register']"), true, false, "", false);
+      setBtnState(actions.querySelector("[data-hv='prMid']"), true, false, "", false);
+      setBtnState(actions.querySelector("[data-hv='pr']"), true, false, "", false);
+
+      if (isMid) {
+        setBtnState(
+          actions.querySelector("[data-hv='market']"),
+          !awardOk,
+          !hasMarket && canBid,
+          awardOk ? tPair("อนุมัติผู้ชนะไปแล้ว", "Winner already approved") : "",
+          hasMarket
+        );
+      }
+
+      setBtnState(
+        actions.querySelector("[data-hv='invite']"),
+        canBid,
+        canBid && (!isMid || hasMarket) && (t.invitees || []).length < 3,
+        canBid ? "" : tPair("ปิดรับใบเสนอราคาแล้ว", "Bidding already closed"),
+        (t.invitees || []).length >= 3
+      );
+      setBtnState(
+        actions.querySelector("[data-hv='publish']"),
+        canBid,
+        canBid && !isMid && !(t.board && t.board.published),
+        canBid ? "" : tPair("ปิดรับใบเสนอราคาแล้ว", "Bidding already closed"),
+        !!(t.board && t.board.published)
+      );
+      setBtnState(
+        actions.querySelector("[data-hv='bid']"),
+        canBid,
+        canBid && bidsCount < 3 && (t.invitees || []).length >= 3,
+        canBid ? tPair("เพิ่มใบเสนอราคาจากผู้ขายรายถัดไป", "Add next vendor quote") : tPair("ปิดรับใบเสนอราคาแล้ว", "Bidding closed"),
+        bidsCount >= 3
+      );
+
+      var canEval = canBid && bidsCount >= 3 && (!isMid || hasMarket);
+      var evalTip = !canBid
+        ? tPair("ประเมินผู้ชนะเรียบร้อยแล้ว", "Already evaluated")
+        : isMid && !hasMarket
+          ? tPair("กรุณากด '2) ค้นหาราคาตลาดออนไลน์' ก่อน", "Run '2) Online Market Price Research' first")
+          : bidsCount < 3
+            ? tPair("ต้องมีใบเสนอราคาอย่างน้อย 3 ราย (ตอนนี้มี " + bidsCount + ")", "Need ≥3 bids first (currently " + bidsCount + ")")
+            : "";
+      setBtnState(actions.querySelector("[data-hv='evaluate']"), canEval, canEval, evalTip, hasAward);
+
+      var canAward = hasAward && !awardOk;
+      setBtnState(
+        actions.querySelector("[data-hv='award']"),
+        canAward,
+        canAward,
+        awardOk ? tPair("อนุมัติผู้ชนะแล้ว", "Winner already approved") : tPair("ต้องกด '4) AI พิจารณา' ก่อน", "Run '4) AI Evaluate' first"),
+        awardOk
+      );
+
+      var canIssue = awardOk && !doc;
+      setBtnState(
+        actions.querySelector("[data-hv='issue']"),
+        canIssue,
+        canIssue,
+        doc ? tPair("ออกเอกสารแล้ว (" + doc.number + ")", "Document already issued (" + doc.number + ")") : tPair("ต้องให้ผู้จัดการอนุมัติผู้ชนะก่อน", "Approve winning bid first"),
+        !!doc
+      );
+
+      var docBtn = actions.querySelector("[data-hv='doc']");
+      if (docBtn) {
+        setBtnState(
+          docBtn,
+          isContractPending,
+          isContractPending,
+          doc && doc.type === "po"
+            ? tPair("มูลค่า < 1 ล้านบาท ออกเป็น PO อัตโนมัติ ไม่ต้องอนุมัติสัญญา", "Under 1M THB — auto-issued as PO (contract approval only for ≥1M)")
+            : !doc
+              ? tPair("ต้องกด '5) ออก PO/สัญญา' ก่อน", "Issue PO / Contract first")
+              : tPair("สัญญาอนุมัติแล้ว", "Contract already approved"),
+          !!(doc && doc.type === "contract" && doc.status === "issued")
+        );
+      }
+
+      var canRecv = docReady && !del;
+      setBtnState(
+        actions.querySelector("[data-hv='recv']"),
+        canRecv,
+        canRecv,
+        del ? tPair("ตรวจรับแล้ว", "Delivery already recorded") : tPair("ต้องออกเอกสาร PO/สัญญาให้เสร็จก่อน", "Issue PO / Contract first"),
+        !!del
+      );
+
+      var canRecvOk = !!(del && !delOk);
+      setBtnState(
+        actions.querySelector("[data-hv='recvOk']"),
+        canRecvOk,
+        canRecvOk,
+        delOk ? tPair("ผู้จัดการอนุมัติรับแล้ว", "Receipt already approved") : tPair("ต้องกด '6) เจ้าหน้าที่ตรวจรับ' ก่อน", "Click '6) Officer Receive Goods' first"),
+        delOk
+      );
+
+      var canVinv = delOk && !pendInv && !apDone;
+      setBtnState(
+        actions.querySelector("[data-hv='vinv']"),
+        canVinv,
+        canVinv,
+        apDone
+          ? tPair("ตั้งเจ้าหนี้ (AP) ครบแล้ว", "Already posted to AP")
+          : pendInv
+            ? tPair("รับใบแจ้งหนี้แล้ว (" + pendInv.number + ") — กดส่งบัญชีต่อได้เลย", "Invoice recorded (" + pendInv.number + ") — proceed to Verify & Post to AP")
+            : tPair("ต้องผ่านขั้น '6) ผู้จัดการอนุมัติรับ' ก่อน", "Complete '6) Manager Approve Receipt' first"),
+        !!(pendInv || apDone)
+      );
+
+      var canAp = delOk && !!pendInv && !apDone;
+      setBtnState(
+        actions.querySelector("[data-hv='ap']"),
+        canAp,
+        canAp,
+        apDone
+          ? tPair("ตั้งเจ้าหนี้ (AP) เสร็จสิ้นแล้ว", "Already posted to AP")
+          : tPair("ต้องกด '8) สแกนใบแจ้งหนี้/ใบกำกับ' ของโครงการนี้ก่อน", "Scan vendor invoice for this tender first"),
+        apDone
+      );
+
+      if (nextHint) {
+        nextHint.style.display = "block";
+        var guide = "";
+        if (apDone) guide = tPair("โครงการนี้ครบทุกขั้นตอนแล้ว (ตั้งเจ้าหนี้ AP เรียบร้อย) — เลือกโครงการอื่นจาก dropdown หรือสร้าง PR+TOR ใหม่", "This tender is complete (AP Posted) — pick another tender from the dropdown or create a new PR + TOR.");
+        else if (canAp) guide = tPair("กด <b>8) ตรวจแล้วส่งบัญชี (AP)</b> เพื่อตั้งเจ้าหนี้ใบแจ้งหนี้ " + pendInv.number, "Click <b>8) Verify & Post to AP</b> for invoice " + pendInv.number + ".");
+        else if (canVinv) guide = tPair("ตรวจรับของครบแล้ว — กด <b>8) สแกนใบแจ้งหนี้/ใบกำกับ</b>", "Delivery approved — click <b>8) Scan Vendor Invoice / Tax Inv</b>.");
+        else if (canRecvOk) guide = tPair("เจ้าหน้าที่รับของแล้ว — กด <b>6) ผู้จัดการอนุมัติรับ</b> เพื่อตัดสต็อกและแจ้งบัญชี", "Officer received goods — click <b>6) Manager Approve Receipt</b> to post stock & notify accounting.");
+        else if (canRecv) guide = tPair("ออกเอกสาร " + doc.number + " แล้ว — กด <b>6) เจ้าหน้าที่ตรวจรับ</b>", "Document " + doc.number + " issued — click <b>6) Officer Receive Goods</b>.");
+        else if (isContractPending) guide = tPair("สัญญา ≥1 ล้านบาท รออนุมัติ — กด <b>5) อนุมัติสัญญา (≥1ล.)</b>", "Contract (≥1M) awaiting approval — click <b>5) Approve Contract (≥1M)</b>.");
+        else if (canIssue) guide = tPair("ผู้จัดการอนุมัติผู้ชนะแล้ว — กด <b>5) ออก PO/สัญญา</b>", "Winner approved — click <b>5) Issue PO / Contract</b>.");
+        else if (canAward) guide = tPair("AI ประเมินแล้ว — กด <b>4) ผู้จัดการอนุมัติผู้ชนะ</b>", "AI evaluated — click <b>4) Manager Approve Winner</b>.");
+        else if (canEval) guide = tPair("ใบเสนอราคาครบ " + bidsCount + " รายแล้ว — กด <b>4) AI พิจารณา</b>", bidsCount + " quotes ready — click <b>4) AI Evaluate</b>.");
+        else if (isMid && !hasMarket) guide = tPair("งบกลาง — กด <b>2) ค้นหาราคาตลาดออนไลน์</b> เพื่อหาราคากลางก่อน", "Mid-budget — click <b>2) Online Market Price Research</b> first.");
+        else if (bidsCount < 3) guide = tPair("ใบเสนอราคายังไม่ครบ 3 ราย (" + bidsCount + "/3) — กด <b>เชิญเสนอราคา</b> และ <b>เสนอราคา (บอร์ด)</b> ให้ครบ 3 ราย", "Quotes " + bidsCount + "/3 — click <b>Invite Quotes</b> and <b>Submit Bid (Board)</b> until 3 quotes are recorded.");
+        nextHint.innerHTML = "<b>" + tPair("ขั้นตอนถัดไป (" + t.id + "): ", "Next step (" + t.id + "): ") + "</b>" + guide;
+      }
     }
     function j(url, opt) {
       opt = opt || {};
@@ -4168,8 +4530,10 @@
           board_count: (arr[2].items || []).length,
           accounting_alerts_count: (arr[3].items || []).length,
           vendor_invoices_count: (arr[4].items || []).length,
+          vendor_invoices: arr[4].items || [],
         };
         renderView(snap);
+        syncActionStates(snap);
         show({
           band: snap.band,
           mock_stats: snap.mock_stats,
@@ -4181,8 +4545,8 @@
             in_transit_to_accounting: docs.in_transit_to_accounting,
           },
         });
-        var invs = arr[4].items || [];
-        if (invs[0]) lastInvoiceId = invs[0].id;
+        var pendingForTender = t ? findTenderPendingInvoice(snap, t.id) : null;
+        lastInvoiceId = pendingForTender ? pendingForTender.id : null;
       });
     }
 
@@ -4282,7 +4646,7 @@
         return;
       }
       var btn = ev.target.closest("[data-hv]");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       var act = btn.getAttribute("data-hv");
 
       // Modal-backed actions (no native browser prompt!)
@@ -4788,21 +5152,47 @@
       } else if (act === "bid") {
         p = j("/api/procurement/vendors")
           .then(function (v) {
-            var ven = (v.items || [])[3] || (v.items || [])[0];
-            if (!ven) throw new Error("no_vendor");
+            var list = v.items || [];
+            var curT = lastSnapshot && lastSnapshot.selected_tender;
+            var existingVens = {};
+            ((curT && curT.bids) || []).forEach(function (b) {
+              existingVens[b.vendor_id] = true;
+            });
+            var inviteSet = (curT && curT.invitees) || [];
+            var ven =
+              list.find(function (x) {
+                return inviteSet.indexOf(x.id) >= 0 && !existingVens[x.id];
+              }) ||
+              list.find(function (x) {
+                return !existingVens[x.id];
+              }) ||
+              list[0];
+            if (!ven) throw new Error("vendor_not_found");
+            var idx = ((curT && curT.bids) || []).length;
+            var baseBudget = Number((curT && curT.budget) || (band === "mid" ? 45000 : 250000));
+            var factors = [0.94, 0.88, 0.91, 0.86, 0.96];
+            var quoted = Math.round(baseBudget * factors[idx % factors.length]);
             return j("/api/procurement/tenders/" + encodeURIComponent(tenderId) + "/bids", {
               method: "POST",
               body: {
                 vendor_id: ven.id,
-                amount: band === "mid" ? 37500 : 168000,
+                amount: quoted,
                 tor_compliant: true,
                 channel: "board",
                 notes: tPair("เสนอผ่านบอร์ดสาธารณะ", "Submitted via public board"),
               },
+            }).then(function (b) {
+              return { bid: b, vendor: ven };
             });
           })
-          .then(function () {
-            setMsg(tPair("รับใบเสนอราคาจากบอร์ดแล้ว", "Public board bid recorded"));
+          .then(function (res) {
+            setMsg(
+              tPair("รับใบเสนอราคาจาก ", "Recorded quote from ") +
+                (res.vendor.name || res.vendor.id) +
+                " (" +
+                Number(res.bid.amount || 0).toLocaleString() +
+                " THB)"
+            );
             return refresh();
           });
       } else if (act === "evaluate") {
@@ -4884,8 +5274,13 @@
           return refresh();
         });
       } else if (act === "ap") {
-        if (!lastInvoiceId) return setMsg(tPair("ยังไม่มีใบแจ้งหนี้", "No vendor invoice yet"));
-        p = j("/api/procurement/vendor-invoices/" + encodeURIComponent(lastInvoiceId) + "/verify", {
+        var pendInv = findTenderPendingInvoice(lastSnapshot, tenderId);
+        var invIdToUse = (pendInv && pendInv.id) || lastInvoiceId;
+        if (!invIdToUse) {
+          setMsg(formatProcError("invoice_not_found"), true);
+          return;
+        }
+        p = j("/api/procurement/vendor-invoices/" + encodeURIComponent(invIdToUse) + "/verify", {
           method: "POST",
           body: { approve: true },
         }).then(function (d) {
@@ -4894,12 +5289,12 @@
         });
       }
       p.catch(function (e) {
-        setMsg(tPair("ผิดพลาด: ", "Error: ") + (e.message || e));
+        setMsg(formatProcError(e), true);
       });
     });
 
     refresh().catch(function (e) {
-      setMsg(tPair("โหลดไม่สำเร็จ: ", "Load failed: ") + (e.message || e));
+      setMsg(tPair("โหลดไม่สำเร็จ: ", "Load failed: ") + formatProcError(e), true);
     });
   }
 

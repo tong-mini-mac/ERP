@@ -290,7 +290,7 @@ async def workspace_sql_middleware(request: Request, call_next: Any) -> Any:
         return await call_next(request)
     email = _decode_email_from_auth(request.headers.get("authorization")) or seed.DEMO_EMAIL
     tokens = workspace_ctx.bind_request_workspace(email)
-    is_proc_flow = path.startswith("/api/procurement/") and not path.startswith("/api/procurement/pr")
+    is_proc_flow = path.startswith("/api/procurement/")
     try:
         if is_proc_flow:
             async with _PROC_LOCK:
