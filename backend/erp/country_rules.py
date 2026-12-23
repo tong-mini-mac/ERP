@@ -523,6 +523,8 @@ _IP_GEO_CACHE: dict[str, str] = {}
 
 def normalize_country(code: str | None) -> str:
     c = str(code or "").strip().upper()
+    if c == "UK":
+        c = "GB"
     return c if c in COUNTRIES else DEFAULT_COUNTRY
 
 

@@ -33,61 +33,85 @@ _TEMPLATES: list[dict[str, Any]] | None = None
 _DOCUMENTS: list[dict[str, Any]] | None = None
 
 
+def _normalize_templates(raw_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in raw_list:
+        out.append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "doc_type": row.get("doc_type") or row.get("type") or "invoice",
+                "version": int(row.get("version") or 1),
+                "theme_color": row.get("theme_color") or "#0f766e",
+                "show_vat": bool(row.get("show_vat", True)),
+                "logo_url": row.get("logo_url") or "",
+                "footer": row.get("footer") or "ThaiTrade Solutions Co., Ltd. — Demo Template",
+            }
+        )
+    have = {t["doc_type"] for t in out}
+    for meta in _DOC_TYPE_META:
+        if meta["id"] in have:
+            continue
+        out.append(
+            {
+                "id": f"tpl-{meta['id']}-th",
+                "name": f"{meta['label_th']} (มาตรฐาน)",
+                "doc_type": meta["id"],
+                "version": 1,
+                "theme_color": "#0f766e",
+                "show_vat": True,
+                "logo_url": "",
+                "footer": "ThaiTrade Solutions Co., Ltd. — Demo Template",
+            }
+        )
+    return out
+
+
+def _normalize_documents(raw_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in raw_list:
+        out.append(
+            {
+                "id": row["id"],
+                "title": row.get("title") or row.get("number") or row["id"],
+                "status": row.get("status") or "draft",
+                "doc_type": row.get("doc_type") or row.get("type") or "invoice",
+                "template_id": row.get("template_id"),
+                "company_name": row.get("company_name"),
+                "customer_name": row.get("customer_name"),
+                "total": row.get("total"),
+                "due_date": row.get("due_date"),
+                "html_ready": True,
+                "pdf_ready": bool(row.get("pdf_ready", True)),
+                "payload": row.get("payload"),
+            }
+        )
+    return out
+
+
 def _ensure_templates() -> list[dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    if ws is not None:
+        if not ws.get("_ac_templates_normalized"):
+            ws["ACCOUNTING_TEMPLATES"] = _normalize_templates(ws.get("ACCOUNTING_TEMPLATES") or [])
+            ws["_ac_templates_normalized"] = True
+        return ws["ACCOUNTING_TEMPLATES"]
     global _TEMPLATES
     if _TEMPLATES is None:
-        _TEMPLATES = []
-        for row in getattr(seed, "ACCOUNTING_TEMPLATES", []):
-            _TEMPLATES.append(
-                {
-                    "id": row["id"],
-                    "name": row["name"],
-                    "doc_type": row.get("type") or row.get("doc_type") or "invoice",
-                    "version": int(row.get("version") or 1),
-                    "theme_color": row.get("theme_color") or "#0f766e",
-                    "show_vat": True,
-                    "logo_url": row.get("logo_url") or "",
-                    "footer": row.get("footer") or "ThaiTrade Solutions Co., Ltd. — Demo Template",
-                }
-            )
-        # Ensure every doc type has at least one selectable template.
-        have = {t["doc_type"] for t in _TEMPLATES}
-        for meta in _DOC_TYPE_META:
-            if meta["id"] in have:
-                continue
-            _TEMPLATES.append(
-                {
-                    "id": f"tpl-{meta['id']}-th",
-                    "name": f"{meta['label_th']} (มาตรฐาน)",
-                    "doc_type": meta["id"],
-                    "version": 1,
-                    "theme_color": "#0f766e",
-                    "show_vat": True,
-                    "logo_url": "",
-                    "footer": "ThaiTrade Solutions Co., Ltd. — Demo Template",
-                }
-            )
+        _TEMPLATES = _normalize_templates(getattr(seed, "ACCOUNTING_TEMPLATES", []))
     return _TEMPLATES
 
 
 def _ensure_documents() -> list[dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    if ws is not None:
+        if not ws.get("_ac_documents_normalized"):
+            ws["ACCOUNTING_DOCUMENTS"] = _normalize_documents(ws.get("ACCOUNTING_DOCUMENTS") or [])
+            ws["_ac_documents_normalized"] = True
+        return ws["ACCOUNTING_DOCUMENTS"]
     global _DOCUMENTS
     if _DOCUMENTS is None:
-        _DOCUMENTS = []
-        for row in getattr(seed, "ACCOUNTING_DOCUMENTS", []):
-            _DOCUMENTS.append(
-                {
-                    "id": row["id"],
-                    "title": row.get("title") or row.get("number") or row["id"],
-                    "status": row.get("status") or "draft",
-                    "doc_type": row.get("type") or row.get("doc_type") or "invoice",
-                    "total": row.get("total"),
-                    "customer_name": row.get("customer_name"),
-                    "due_date": row.get("due_date"),
-                    "html_ready": True,
-                    "pdf_ready": True,
-                }
-            )
+        _DOCUMENTS = _normalize_documents(getattr(seed, "ACCOUNTING_DOCUMENTS", []))
     return _DOCUMENTS
 
 

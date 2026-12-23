@@ -280,6 +280,9 @@ app.add_middleware(
 )
 
 
+_PROC_LOCK = asyncio.Lock()
+
+
 @app.middleware("http")
 async def workspace_sql_middleware(request: Request, call_next: Any) -> Any:
     path = request.url.path or ""
@@ -287,7 +290,21 @@ async def workspace_sql_middleware(request: Request, call_next: Any) -> Any:
         return await call_next(request)
     email = _decode_email_from_auth(request.headers.get("authorization")) or seed.DEMO_EMAIL
     tokens = workspace_ctx.bind_request_workspace(email)
+    is_proc_flow = path.startswith("/api/procurement/") and not path.startswith("/api/procurement/pr")
     try:
+        if is_proc_flow:
+            async with _PROC_LOCK:
+                saved_proc = STORE.load_proc_state(email)
+                if saved_proc:
+                    proc_flow.restore_state(saved_proc)
+                else:
+                    proc_flow.reset_flow(seed.VENDORS, seed.SKUS)
+                response = await call_next(request)
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and response.status_code < 400:
+                    STORE.save_proc_state(email, proc_flow.snapshot_state())
+                    workspace_ctx.persist_workspace(email)
+                return response
+
         response = await call_next(request)
         if (
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -644,6 +661,26 @@ def org_departments(_: dict[str, Any] = Depends(current_user)) -> list[dict[str,
     return seed.DEPARTMENTS
 
 
+@app.post("/api/organization/departments")
+async def org_create_department(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="department_name_required")
+    item = {
+        "id": f"dept-{uuid.uuid4().hex[:6]}",
+        "name": name,
+        "name_th": body.get("name_th") or name,
+        "code": str(body.get("code") or name[:3]).upper(),
+        "description": str(body.get("description") or "").strip(),
+    }
+    seed.DEPARTMENTS.append(item)
+    _append_audit("organization.department.created", user["email"], item["id"], name)
+    return item
+
+
 @app.get("/api/organization/members")
 def org_members(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     return seed.MEMBERS
@@ -657,13 +694,59 @@ def org_member(member_id: str, _: dict[str, Any] = Depends(current_user)) -> dic
     raise HTTPException(status_code=404, detail="Not found")
 
 
+@app.patch("/api/organization/members/{member_id}")
+async def org_assign_member(
+    member_id: str, request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    for m in seed.MEMBERS:
+        if str(m.get("id")) == str(member_id):
+            if body.get("department_id") is not None:
+                m["department_id"] = body["department_id"]
+            if body.get("tenant_role_id") is not None:
+                m["tenant_role_id"] = body["tenant_role_id"]
+                m["role"] = body["tenant_role_id"]
+            if body.get("legacy_role") is not None:
+                m["role"] = body["legacy_role"]
+            _append_audit("organization.member.assigned", user["email"], str(member_id), f"role={m.get('role')} dept={m.get('department_id')}")
+            return m
+    raise HTTPException(status_code=404, detail="member_not_found")
+
+
 @app.get("/api/organization/roles")
 def org_roles(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    ws = workspace_ctx.current_workspace()
+    if ws is not None and "ROLES" in ws:
+        return ws["ROLES"]
     return [
-        {"id": "owner", "name": "Owner"},
-        {"id": "finance", "name": "Finance"},
-        {"id": "hr", "name": "HR"},
+        {"id": "owner", "name": "Owner", "slug": "owner", "permissions": ["read", "write", "approve", "admin"]},
+        {"id": "finance", "name": "Finance", "slug": "finance", "permissions": ["read", "write", "approve"]},
+        {"id": "hr", "name": "HR", "slug": "hr", "permissions": ["read", "write"]},
     ]
+
+
+@app.post("/api/organization/roles")
+async def org_create_role(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="role_name_required")
+    slug = str(body.get("slug") or name.lower().replace(" ", "_")).strip()
+    perms = body.get("permissions") or []
+    if isinstance(perms, str):
+        perms = [p.strip() for p in perms.split(",") if p.strip()]
+    item = {
+        "id": slug or f"role-{uuid.uuid4().hex[:6]}",
+        "name": name,
+        "slug": slug,
+        "permissions": list(perms),
+    }
+    roles = org_roles(user)
+    roles.append(item)
+    _append_audit("organization.role.created", user["email"], item["id"], name)
+    return item
 
 
 @app.get("/api/organization/permissions")
@@ -678,10 +761,53 @@ def stock_skus(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]
     return seed.SKUS
 
 
+@app.post("/api/stock/skus")
+async def stock_create_sku(
+    request: Request, _: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    name = str(body.get("name") or "").strip()
+    sku_code = str(body.get("sku") or f"SKU-{len(seed.SKUS) + 1:03d}").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="sku_name_required")
+    item = {
+        "id": f"sku-{uuid.uuid4().hex[:6]}",
+        "sku": sku_code,
+        "name": name,
+        "barcode": str(body.get("barcode") or f"885{uuid.uuid4().int % 10**10:010d}"),
+        "unit": str(body.get("unit") or "pcs"),
+        "cost": float(body.get("cost") or 0),
+        "price": float(body.get("price") or 0),
+        "qty_on_hand": int(body.get("qty_on_hand") or 0),
+        "reorder_point": int(body.get("reorder_point") or 10),
+        "lot_tracked": bool(body.get("lot_tracked", False)),
+    }
+    seed.SKUS.insert(0, item)
+    return item
+
+
 @app.get("/api/stock/warehouses")
 def stock_warehouses(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     # SPA reads `response.warehouses` (not a bare array).
     return {"warehouses": seed.WAREHOUSES}
+
+
+@app.post("/api/stock/warehouses")
+async def stock_create_warehouse(
+    request: Request, _: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="warehouse_name_required")
+    item = {
+        "id": f"wh-{uuid.uuid4().hex[:6]}",
+        "name": name,
+        "code": str(body.get("code") or f"WH-{len(seed.WAREHOUSES) + 1:02d}").upper(),
+        "branch_id": body.get("branch_id") or "branch-hq",
+    }
+    seed.WAREHOUSES.append(item)
+    return item
 
 
 @app.get("/api/stock/settings/shop")
@@ -690,12 +816,33 @@ def stock_shop(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     c = cr.get_country(cc)
     return {
         "name": seed.TENANT["name"],
+        "selected_platforms": list(seed.TENANT.get("selected_platforms") or ["shopee", "lazada", "line"]),
         "country_code": cc,
         "currency": c["currency"],
         "tax_name": c["accounting"]["tax_name"],
         "tax_rate": c["accounting"]["tax_rate"],
         "timezone": "Asia/Bangkok" if cc == "TH" else "UTC",
     }
+
+
+@app.patch("/api/stock/settings/shop")
+async def stock_update_shop(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    if isinstance(body, dict):
+        if body.get("name"):
+            new_name = str(body["name"]).strip()
+            seed.TENANT["name"] = new_name
+            seed.COMPANY["legal_name"] = new_name
+            if STORE.get_account(user["email"]):
+                STORE.update_profile(user["email"], {"company_name": new_name})
+        if body.get("selected_platforms") is not None:
+            plats = body["selected_platforms"]
+            if isinstance(plats, str):
+                plats = [p.strip() for p in plats.split(",") if p.strip()]
+            seed.TENANT["selected_platforms"] = list(plats)
+    return stock_shop(user)
 
 
 @app.get("/api/stock/settings/members")
@@ -709,10 +856,11 @@ def stock_onboarding(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any
 
 
 @app.get("/api/stock/barcodes/{code}")
+@app.get("/api/stock/barcodes/{code}/lookup")
 def stock_barcode(code: str, _: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     for sku in seed.SKUS:
         if sku.get("barcode") == code or sku.get("sku") == code:
-            return sku
+            return {**sku, "found": True}
     raise HTTPException(status_code=404, detail="Barcode not found")
 
 
@@ -721,10 +869,53 @@ async def stock_scan(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     body = await request.json()
-    code = str(body.get("code") or body.get("barcode") or "")
+    code = str(body.get("code") or body.get("barcode") or "").strip()
+    mode = str(body.get("mode") or "lookup").strip().lower()
+    qty = int(body.get("qty") or 1)
+    wh_id = body.get("warehouse_id") or ((seed.WAREHOUSES or [{}])[0].get("id"))
     for sku in seed.SKUS:
         if sku.get("barcode") == code or sku.get("sku") == code:
-            return {"ok": True, "sku": sku}
+            before = int(sku.get("qty_on_hand") or 0)
+            after = before
+            if mode == "stock_in":
+                after = before + qty
+                sku["qty_on_hand"] = after
+                seed.STOCK_MOVEMENTS.insert(
+                    0,
+                    {
+                        "id": f"mov-{uuid.uuid4().hex[:6]}",
+                        "date": date.today().isoformat(),
+                        "sku_id": sku["id"],
+                        "type": "in",
+                        "qty": qty,
+                        "warehouse_id": wh_id,
+                        "note": f"Barcode scan stock_in ({code})",
+                    },
+                )
+            elif mode in ("stock_out", "stocktake"):
+                after = max(0, before - qty)
+                sku["qty_on_hand"] = after
+                seed.STOCK_MOVEMENTS.insert(
+                    0,
+                    {
+                        "id": f"mov-{uuid.uuid4().hex[:6]}",
+                        "date": date.today().isoformat(),
+                        "sku_id": sku["id"],
+                        "type": "out" if mode == "stock_out" else "adjust",
+                        "qty": qty,
+                        "warehouse_id": wh_id,
+                        "note": f"Barcode scan {mode} ({code})",
+                    },
+                )
+            return {
+                "ok": True,
+                "mode": mode,
+                "barcode": code,
+                "warehouse_id": wh_id,
+                "qty_before": before,
+                "qty_on_hand": after,
+                "sku": sku,
+            }
     raise HTTPException(status_code=404, detail="Barcode not found")
 
 
@@ -791,6 +982,46 @@ def hr_dashboard(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
 @app.get("/api/hr-platform/leave")
 def hr_leave(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     return seed.LEAVE_REQUESTS
+
+
+@app.post("/api/hr-platform/leave")
+async def hr_submit_leave(
+    request: Request, _: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    emp_id = str(body.get("employee_id") or body.get("emp_id") or "")
+    emp = next(
+        (
+            e
+            for e in seed.EMPLOYEES
+            if str(e.get("id")) == emp_id or str(e.get("code")) == emp_id
+        ),
+        seed.EMPLOYEES[0] if seed.EMPLOYEES else {},
+    )
+    emp_name = body.get("emp_name") or emp.get("full_name") or emp.get("name") or f"Employee {emp_id}"
+    leave_type = str(body.get("leave_type") or body.get("type") or "annual").lower()
+    days = float(body.get("days") or 1)
+    start_date = str(body.get("start_date") or date.today().isoformat())
+    end_date = str(body.get("end_date") or start_date)
+    row = {
+        "id": f"lv-{uuid.uuid4().hex[:6]}",
+        "employee_id": emp.get("id") or emp_id,
+        "employee": emp_name,
+        "emp_name": emp_name,
+        "type": leave_type,
+        "leave_type": leave_type,
+        "days": days,
+        "start_date": start_date,
+        "end_date": end_date,
+        "reason": str(body.get("reason") or "").strip(),
+        "status": "pending",
+    }
+    seed.LEAVE_REQUESTS.insert(0, row)
+    seed.LEAVE_PENDING.insert(0, row)
+    seed.LEAVE_BALANCES = payroll_th.leave_balances(
+        seed.EMPLOYEES, seed.LEAVE_REQUESTS, country_code=_active_country_code()
+    )
+    return row
 
 
 @app.get("/api/hr-platform/leave/balances")
@@ -904,7 +1135,14 @@ async def hr_payroll_run(
             body = raw
     except Exception:
         body = {}
-    period = str(body.get("period") or "2026-09")
+    period = str(body.get("period") or "").strip()
+    if not period:
+        yr = body.get("year")
+        mo = body.get("month")
+        if yr and mo:
+            period = f"{int(yr):04d}-{int(mo):02d}"
+        else:
+            period = "2026-09"
     cc = cr.normalize_country(body.get("country_code") or _active_country_code())
     run = payroll_th.build_payroll_run(
         list(seed.EMPLOYEES),
@@ -967,9 +1205,29 @@ def hr_attendance_list(
     return {"items": rows, "count": len(rows)}
 
 
+@app.get("/api/hr-platform/attendance/{employee_id}")
+def hr_attendance_for_emp(
+    employee_id: str, _: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    rows = [
+        r
+        for r in getattr(seed, "ATTENDANCE", [])
+        if str(r.get("employee_id")) == str(employee_id)
+    ]
+    return {"employee_id": employee_id, "items": rows, "count": len(rows)}
+
+
 @app.post("/api/hr-platform/attendance/{employee_id}")
 def hr_clock_in(employee_id: str, _: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"ok": True, "employee_id": employee_id, "event": "clock_in"}
+    row = {
+        "id": f"att-{uuid.uuid4().hex[:6]}",
+        "employee_id": employee_id,
+        "date": date.today().isoformat(),
+        "clock_in": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "status": "present",
+    }
+    seed.ATTENDANCE.insert(0, row)
+    return {"ok": True, "employee_id": employee_id, "event": "clock_in", "record": row}
 
 
 @app.post("/api/hr-platform/attendance/clock-out")
@@ -977,19 +1235,36 @@ async def hr_clock_out(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     body = await request.json()
-    return {"ok": True, "event": "clock_out", "employee_id": body.get("employee_id")}
+    emp_id = str(body.get("employee_id") or body.get("emp_id") or "")
+    work_date = str(body.get("work_date") or str(body.get("clock_in") or "")[:10] or date.today().isoformat())
+    row = {
+        "id": f"att-{uuid.uuid4().hex[:6]}",
+        "employee_id": emp_id,
+        "date": work_date,
+        "clock_in": body.get("clock_in") or "",
+        "clock_out": body.get("clock_out") or "",
+        "status": "present",
+    }
+    seed.ATTENDANCE.insert(0, row)
+    return {"ok": True, "event": "clock_out", "employee_id": emp_id, "record": row}
 
 
 # --- Finance / procurement / marketing / resto --------------------------------
 
 @app.get("/api/finance/countries")
-def finance_countries(_: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    return cr.list_countries()
+def finance_countries(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return {
+        "countries": list(cr.COUNTRIES.keys()),
+        "items": cr.list_countries(),
+    }
 
 
 @app.get("/api/finance/plan")
-def finance_plan(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    cc = _active_country_code()
+def finance_plan(
+    country_code: str | None = None,
+    _: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    cc = cr.normalize_country(country_code) if country_code else _active_country_code()
     c = cr.get_country(cc)
     return {
         "plan_tier": seed.TENANT["plan_tier"],
@@ -1005,20 +1280,49 @@ def finance_plan(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
 
 
 @app.get("/api/finance/payroll-journal-template")
-def finance_payroll_template(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return cr.payroll_journal_template(_active_country_code())
+def finance_payroll_template(
+    country_code: str | None = None,
+    _: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    cc = cr.normalize_country(country_code) if country_code else _active_country_code()
+    return cr.payroll_journal_template(cc)
 
 
 @app.get("/api/finance/demo/production-flow")
-def finance_demo_flow(
+@app.post("/api/finance/demo/production-flow")
+async def finance_demo_flow(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
+    body: dict[str, Any] = {}
+    if request.method == "POST":
+        try:
+            raw = await request.json()
+            if isinstance(raw, dict):
+                body = raw
+        except Exception:
+            body = {}
     is_en = (request.headers.get("x-erp-lang") or "").lower().startswith("en")
+    cc = cr.normalize_country(body.get("country_code")) if body.get("country_code") else _active_country_code()
+    c = cr.get_country(cc)
+    amt = float(body.get("amount") or 50000)
+    tax = round(amt * float(c["accounting"]["tax_rate"]), 2)
     return {
+        "ok": True,
+        "country_code": cc,
+        "currency": c["currency"],
+        "payroll_id": body.get("payroll_id") or "demo-payroll",
+        "amount": amt,
+        "tax_name": c["accounting"]["tax_name"],
+        "tax_amount": tax,
+        "summary": (
+            f"Finance production flow ({cc} · {c['accounting']['standard']}): {amt:,.2f} {c['currency']} + {c['accounting']['tax_name']} {tax:,.2f} posted cleanly."
+            if is_en
+            else f"รัน Finance Flow ({cc} · {c['accounting']['standard']}): ยอด {amt:,.2f} {c['currency']} + {c['accounting']['tax_name']} {tax:,.2f} ลงบัญชีเรียบร้อย"
+        ),
         "steps": [
-            {"name": "Sale" if is_en else "ขาย", "status": "ok"},
-            {"name": "Collect Payment" if is_en else "รับเงิน", "status": "ok"},
-            {"name": "Post to GL" if is_en else "ลงบัญชี", "status": "ok"},
+            {"name": "Sale / Payroll Entry" if is_en else "ขาย / ตั้งยอดเงินเดือน", "status": "ok"},
+            {"name": "Collect / Disburse" if is_en else "รับเงิน / จ่ายเงิน", "status": "ok"},
+            {"name": "Auto-post to GL" if is_en else "ลงบัญชี GL อัตโนมัติ", "status": "ok"},
         ],
         "demo": True,
     }
@@ -1971,22 +2275,26 @@ def documents_scan(scan_id: str, _: dict[str, Any] = Depends(current_user)) -> d
 @app.post("/api/documents/scan")
 async def documents_scan_upload(
     file: UploadFile | None = File(None),
+    document_type: str = Form(default="invoice"),
     _: dict[str, Any] = Depends(current_user),
 ) -> dict[str, Any]:
     # Multipart upload is mocked OCR — still create a usable history row.
     filename = (file.filename if file else None) or "uploaded-document.pdf"
     if file is not None:
         await file.read()  # consume body; demo does not persist binary
+    c = cr.get_country(_active_country_code())
+    doc_type = (document_type or "invoice").strip().lower()
     row = {
         "id": f"scan-{uuid.uuid4().hex[:8]}",
         "filename": filename,
-        "doc_type": "invoice",
+        "doc_type": doc_type,
         "status": "parsed",
         "vendor": "Uploaded Vendor",
         "total": 0,
-        "currency": "THB",
+        "currency": c["currency"],
         "source": "upload",
-        "lines": [{"desc": f"Parsed from {filename}", "qty": 1, "amount": 0}],
+        "scanned_at": date.today().isoformat(),
+        "lines": [{"desc": f"Parsed {doc_type} from {filename}", "qty": 1, "amount": 0}],
         "demo": True,
     }
     getattr(seed, "DOCUMENT_SCANS").insert(0, row)
@@ -2026,8 +2334,31 @@ async def documents_manual_entry(
 
 
 @app.post("/api/documents/scans/{scan_id}/create-pr")
-def documents_create_pr(scan_id: str, _: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"ok": True, "pr_id": "pr-1003", "from_scan": scan_id}
+def documents_create_pr(
+    scan_id: str, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    scan = next(
+        (s for s in getattr(seed, "DOCUMENT_SCANS", []) if s.get("id") == scan_id),
+        None,
+    )
+    c = cr.get_country(_active_country_code())
+    budget = float((scan or {}).get("total") or 15000)
+    pr_id = f"pr-{1000 + len(seed.PROCUREMENT_PRS) + 1}"
+    pr = {
+        "id": pr_id,
+        "title": f"PR from scan {(scan or {}).get('filename') or scan_id}",
+        "status": "pending",
+        "vendor": (scan or {}).get("vendor") or "",
+        "total": budget,
+        "budget": budget,
+        "currency": c["currency"],
+        "from_scan": scan_id,
+        "requester": user["email"],
+        "band": proc_flow.band_for_budget(budget),
+        "has_tor": (scan or {}).get("doc_type") == "tor",
+    }
+    seed.PROCUREMENT_PRS.insert(0, pr)
+    return {"ok": True, "pr_id": pr_id, "from_scan": scan_id, "pr": pr}
 
 
 @app.get("/api/accounting-docs/types")
@@ -3157,15 +3488,39 @@ async def cfo_query(
 
 @app.get("/api/enterprise/sso/config")
 def enterprise_sso(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {
+    ws = workspace_ctx.current_workspace()
+    cfg = (ws or {}).get("SSO_CONFIG") or {
         "enabled": False,
+        "provider": "oidc",
+        "issuer_url": "",
+        "client_id": "",
+        "domain": "",
+    }
+    return {
+        **cfg,
         "open_demo_access": DEMO_OPEN_ACCESS,
         "demo": True,
         "platform_sso": ACCEPT_PLATFORM_SSO,
         "isolated_from_atlas": True,
         "synth_data_only": True,
-        "note": "Open portfolio sandbox — direct access without login; isolated from ATLAS",
     }
+
+
+@app.put("/api/enterprise/sso/config")
+async def enterprise_save_sso(
+    request: Request, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    body = await request.json()
+    ws = workspace_ctx.current_workspace()
+    cfg = (ws or {}).get("SSO_CONFIG") or {}
+    if isinstance(body, dict):
+        for k in ("enabled", "provider", "issuer_url", "client_id", "domain", "metadata_url", "entity_id"):
+            if k in body:
+                cfg[k] = body[k]
+    if ws is not None:
+        ws["SSO_CONFIG"] = cfg
+    _append_audit("enterprise.sso.updated", user["email"], "sso_config", f"enabled={cfg.get('enabled')}")
+    return enterprise_sso(user)
 
 
 @app.get("/api/enterprise/rules")

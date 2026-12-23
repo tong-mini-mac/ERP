@@ -72,6 +72,8 @@ _PERSISTED_KEYS = (
     "CUSTOM_FIELD_VALUES",
     "AUDIT_EVENTS",
     "WORKFLOW_DEFINITIONS",
+    "ROLES",
+    "SSO_CONFIG",
 )
 
 
@@ -357,6 +359,21 @@ def build_fresh_workspace(
     ws["CUSTOM_FIELD_VALUES"] = {}
     ws["AUDIT_EVENTS"] = _default_audit_events(email)
     ws["WORKFLOW_DEFINITIONS"] = _default_workflow_definitions()
+    ws["ROLES"] = [
+        {"id": "owner", "name": "Owner", "slug": "owner", "permissions": ["read", "write", "approve", "admin"]},
+        {"id": "finance", "name": "Finance", "slug": "finance", "permissions": ["read", "write", "approve"]},
+        {"id": "hr", "name": "HR", "slug": "hr", "permissions": ["read", "write"]},
+    ]
+    ws["SSO_CONFIG"] = {
+        "enabled": False,
+        "provider": "oidc",
+        "issuer_url": "",
+        "client_id": "",
+        "domain": "",
+        "demo": True,
+        "isolated_from_atlas": True,
+        "synth_data_only": True,
+    }
     apply_country_and_profile(ws, country_code=country_code, account=account)
     return ws
 
@@ -387,6 +404,23 @@ def get_or_create_workspace(
                 loaded["AUDIT_EVENTS"] = _default_audit_events(em)
             if "WORKFLOW_DEFINITIONS" not in loaded:
                 loaded["WORKFLOW_DEFINITIONS"] = _default_workflow_definitions()
+            if "ROLES" not in loaded:
+                loaded["ROLES"] = [
+                    {"id": "owner", "name": "Owner", "slug": "owner", "permissions": ["read", "write", "approve", "admin"]},
+                    {"id": "finance", "name": "Finance", "slug": "finance", "permissions": ["read", "write", "approve"]},
+                    {"id": "hr", "name": "HR", "slug": "hr", "permissions": ["read", "write"]},
+                ]
+            if "SSO_CONFIG" not in loaded:
+                loaded["SSO_CONFIG"] = {
+                    "enabled": False,
+                    "provider": "oidc",
+                    "issuer_url": "",
+                    "client_id": "",
+                    "domain": "",
+                    "demo": True,
+                    "isolated_from_atlas": True,
+                    "synth_data_only": True,
+                }
             if "FINANCE_COUNTRIES" not in loaded or len(loaded.get("FINANCE_COUNTRIES") or []) < 2:
                 loaded["FINANCE_COUNTRIES"] = cr.list_countries()
             _WS_CACHE[em] = loaded

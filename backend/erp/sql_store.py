@@ -116,6 +116,12 @@ class SqlStore:
                 state_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS trial_procurement_state (
+                email TEXT PRIMARY KEY,
+                state_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
         conn.commit()
@@ -164,6 +170,15 @@ class SqlStore:
                 CREATE TABLE IF NOT EXISTS trial_workspaces (
                     email TEXT PRIMARY KEY,
                     country_code TEXT NOT NULL DEFAULT 'TH',
+                    state_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS trial_procurement_state (
+                    email TEXT PRIMARY KEY,
                     state_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -418,7 +433,43 @@ class SqlStore:
         return now
 
     def delete_workspace(self, email: str) -> None:
-        self._exec("DELETE FROM trial_workspaces WHERE email = ?", (email.strip().lower(),))
+        em = email.strip().lower()
+        self._exec("DELETE FROM trial_workspaces WHERE email = ?", (em,))
+        self._exec("DELETE FROM trial_procurement_state WHERE email = ?", (em,))
+
+    def load_proc_state(self, email: str) -> dict[str, Any] | None:
+        row = self._exec(
+            "SELECT state_json FROM trial_procurement_state WHERE email = ?",
+            (email.strip().lower(),),
+            fetchone=True,
+        )
+        if not row:
+            return None
+        try:
+            return json.loads(row["state_json"])
+        except Exception:
+            return None
+
+    def save_proc_state(self, email: str, state: dict[str, Any]) -> str:
+        em = email.strip().lower()
+        now = _now_iso()
+        payload = json.dumps(state, ensure_ascii=False, default=str)
+        existing = self._exec(
+            "SELECT email FROM trial_procurement_state WHERE email = ?",
+            (em,),
+            fetchone=True,
+        )
+        if existing:
+            self._exec(
+                "UPDATE trial_procurement_state SET state_json = ?, updated_at = ? WHERE email = ?",
+                (payload, now, em),
+            )
+        else:
+            self._exec(
+                "INSERT INTO trial_procurement_state (email, state_json, updated_at) VALUES (?, ?, ?)",
+                (em, payload, now),
+            )
+        return now
 
     def stats(self) -> dict[str, Any]:
         accts = self._exec("SELECT COUNT(*) AS c FROM trial_accounts", fetchone=True) or {"c": 0}

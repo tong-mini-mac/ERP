@@ -1779,3 +1779,30 @@ def refill_petty_cash(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "topped_up_thb": target - before,
         "at": _now(),
     }
+
+
+def snapshot_state() -> dict[str, Any]:
+    """Export current procurement_flow runtime state for per-email SQL persistence."""
+    return {
+        "VENDOR_REGISTRY": deepcopy(VENDOR_REGISTRY),
+        "TENDERS": deepcopy(TENDERS),
+        "PUBLIC_BOARD": deepcopy(PUBLIC_BOARD),
+        "ACCOUNTING_ALERTS": deepcopy(ACCOUNTING_ALERTS),
+        "VENDOR_INVOICES": deepcopy(VENDOR_INVOICES),
+        "PETTY_CASH": deepcopy(PETTY_CASH),
+        "PROC_DOCUMENTS": deepcopy(PROC_DOCUMENTS),
+        "_seq": deepcopy(_seq),
+    }
+
+
+def restore_state(state: dict[str, Any]) -> None:
+    """Restore procurement_flow runtime state from a per-email SQL snapshot."""
+    global VENDOR_REGISTRY, TENDERS, PUBLIC_BOARD, ACCOUNTING_ALERTS, VENDOR_INVOICES, PETTY_CASH, PROC_DOCUMENTS, _seq
+    VENDOR_REGISTRY = deepcopy(state.get("VENDOR_REGISTRY") or [])
+    TENDERS = deepcopy(state.get("TENDERS") or [])
+    PUBLIC_BOARD = deepcopy(state.get("PUBLIC_BOARD") or [])
+    ACCOUNTING_ALERTS = deepcopy(state.get("ACCOUNTING_ALERTS") or [])
+    VENDOR_INVOICES = deepcopy(state.get("VENDOR_INVOICES") or [])
+    PETTY_CASH = deepcopy(state.get("PETTY_CASH") or {})
+    PROC_DOCUMENTS = deepcopy(state.get("PROC_DOCUMENTS") or [])
+    _seq = deepcopy(state.get("_seq") or _seq)
