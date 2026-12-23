@@ -162,24 +162,27 @@ def calculate_payslip(
         "status": status,
         "gross": _r2(gross),
         "earnings": [
-            {"code": "BASIC", "name": "เงินเดือน / Basic salary", "amount": _r2(gross)},
+            {"code": "BASIC", "name": "เงินเดือน / Basic salary", "name_en": "Basic salary", "amount": _r2(gross)},
         ],
         "deductions": [
             {
                 "code": "SSO",
                 "name": "ประกันสังคม (ลูกจ้าง 5%)",
+                "name_en": "Social Security (Employee 5%)",
                 "amount": sso_emp,
                 "meta": {"rate": SSO_RATE, "wage_cap": SSO_WAGE_CAP},
             },
             {
                 "code": "WHT",
                 "name": "ภาษีหัก ณ ที่จ่าย (ประมาณการ)",
+                "name_en": "Withholding Tax (Estimated)",
                 "amount": wht,
                 "meta": {"method": "annualise_progressive_pit"},
             },
             {
                 "code": "ATTN",
                 "name": "หักขาดงาน / สาย",
+                "name_en": "Absent / Late Deduction",
                 "amount": attendance_ded,
                 "meta": attn,
             },
@@ -188,6 +191,7 @@ def calculate_payslip(
             {
                 "code": "SSO_ER",
                 "name": "ประกันสังคม (นายจ้าง 5%)",
+                "name_en": "Social Security (Employer 5%)",
                 "amount": sso_er,
             }
         ],
@@ -272,6 +276,11 @@ def leave_balances(
                         "annual": "ลาพักร้อน",
                         "sick": "ลาป่วย",
                         "personal": "ลากิจ",
+                    }.get(typ, typ),
+                    "name_en": {
+                        "annual": "Annual Leave",
+                        "sick": "Sick Leave",
+                        "personal": "Personal Leave",
                     }.get(typ, typ),
                     "entitled": entitled,
                     "used": used_days,

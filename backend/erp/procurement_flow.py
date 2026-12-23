@@ -703,6 +703,11 @@ def thresholds() -> dict[str, Any]:
             "ใบเสร็จ / ใบกำกับภาษี / เอกสารสำคัญบางอย่าง "
             "อาจส่งตัวจริงให้บัญชีภายหลังเพื่อยื่นภาษี"
         ),
+        "scan_policy_en": (
+            "Scan documents into the system first for all cases. "
+            "Original receipts, tax invoices, and key tax documents "
+            "can be sent to accounting later for tax filing."
+        ),
         "physical_followup_doc_types": sorted(PHYSICAL_FOLLOWUP_DOC_TYPES),
         "bands": [
             {

@@ -159,14 +159,26 @@ def issue_document(body: dict[str, Any]) -> dict[str, Any]:
     return copy.deepcopy(doc)
 
 
-def render_preview_html(template_id: str, payload: dict[str, Any] | None = None) -> str:
+def render_preview_html(
+    template_id: str,
+    payload: dict[str, Any] | None = None,
+    lang: str = "th",
+) -> str:
     tpl = get_template(template_id)
+    is_en = str(lang or "th").lower().startswith("en")
     company = seed.COMPANY
     payload = payload or {}
     company_name = (payload.get("company") or {}).get("name") or company.get("legal_name")
-    party_name = (payload.get("party_to") or {}).get("name") or "ลูกค้าตัวอย่าง"
+    party_name = (payload.get("party_to") or {}).get("name") or (
+        "Sample Customer" if is_en else "ลูกค้าตัวอย่าง"
+    )
     lines = payload.get("lines") or [
-        {"description": "สินค้า/บริการตัวอย่าง", "qty": 1, "unit_price": 1000, "amount": 1000}
+        {
+            "description": "Sample Goods / Services" if is_en else "สินค้า/บริการตัวอย่าง",
+            "qty": 1,
+            "unit_price": 1000,
+            "amount": 1000,
+        }
     ]
     totals = payload.get("totals") or {}
     subtotal = totals.get("subtotal")
@@ -193,9 +205,29 @@ def render_preview_html(template_id: str, payload: dict[str, Any] | None = None)
     vat_block = (
         f"<div>VAT 7%: {float(tax):,.2f} THB</div>" if tpl.get("show_vat") else ""
     )
+    doc_meta = next((m for m in _DOC_TYPE_META if m["id"] == tpl.get("doc_type")), None)
+    tpl_title = (
+        f"{doc_meta['label_en']} (Standard)"
+        if is_en and doc_meta and str(tpl.get("name") or "").endswith("(มาตรฐาน)")
+        else (
+            "Thai Tax Invoice"
+            if is_en and tpl.get("id") == "tpl-inv-th"
+            else ("Thai Receipt" if is_en and tpl.get("id") == "tpl-rc-th" else tpl["name"])
+        )
+    )
+    lbl_type = "Type" if is_en else "ประเภท"
+    lbl_from = "From" if is_en else "จาก"
+    lbl_to = "To" if is_en else "ถึง"
+    lbl_item = "Description" if is_en else "รายการ"
+    lbl_qty = "Qty" if is_en else "จำนวน"
+    lbl_unit = "Unit Price" if is_en else "ราคา/หน่วย"
+    lbl_amt = "Amount" if is_en else "รวม"
+    lbl_sub = "Subtotal" if is_en else "ยอดก่อนภาษี"
+    lbl_grand = "Grand Total" if is_en else "รวมทั้งสิ้น"
+    html_lang = "en" if is_en else "th"
     return f"""<!doctype html>
-<html lang="th"><head><meta charset="utf-8"/>
-<title>{tpl['name']}</title>
+<html lang="{html_lang}"><head><meta charset="utf-8"/>
+<title>{tpl_title}</title>
 <style>
 body{{font-family:Sarabun,Segoe UI,sans-serif;color:#111;margin:24px}}
 .hdr{{border-bottom:3px solid {color};padding-bottom:12px;margin-bottom:16px}}
@@ -207,28 +239,29 @@ th{{background:{color};color:#fff;text-align:left}}
 .foot{{margin-top:28px;color:#666;font-size:12px;border-top:1px dashed #ccc;padding-top:8px}}
 </style></head><body>
 <div class="hdr">{logo}
-<h1>{tpl['name']}</h1>
-<div>ประเภท: {tpl['doc_type']} · v{tpl['version']}</div>
+<h1>{tpl_title}</h1>
+<div>{lbl_type}: {tpl['doc_type']} · v{tpl['version']}</div>
 </div>
-<p><strong>จาก:</strong> {company_name}<br/>
+<p><strong>{lbl_from}:</strong> {company_name}<br/>
 Tax ID: {company.get('tax_id')}<br/>
 {company.get('address')}</p>
-<p><strong>ถึง:</strong> {party_name}</p>
+<p><strong>{lbl_to}:</strong> {party_name}</p>
 <table>
-<thead><tr><th>รายการ</th><th>จำนวน</th><th>ราคา/หน่วย</th><th>รวม</th></tr></thead>
+<thead><tr><th>{lbl_item}</th><th>{lbl_qty}</th><th>{lbl_unit}</th><th>{lbl_amt}</th></tr></thead>
 <tbody>{rows}</tbody>
 </table>
 <div class="tot">
-<div>ยอดก่อนภาษี: {float(subtotal):,.2f} THB</div>
+<div>{lbl_sub}: {float(subtotal):,.2f} THB</div>
 {vat_block}
-<div><strong>รวมทั้งสิ้น: {float(grand):,.2f} THB</strong></div>
+<div><strong>{lbl_grand}: {float(grand):,.2f} THB</strong></div>
 </div>
 <div class="foot">{tpl.get('footer') or ''}</div>
 </body></html>"""
 
 
-def bot_chat(template_id: str, message: str) -> dict[str, Any]:
+def bot_chat(template_id: str, message: str, lang: str = "th") -> dict[str, Any]:
     tpl = get_template(template_id)
+    is_en = str(lang or "th").lower().startswith("en")
     msg = (message or "").strip().lower()
     reply_bits = []
     if "#" in message:
@@ -236,25 +269,35 @@ def bot_chat(template_id: str, message: str) -> dict[str, Any]:
         for part in message.replace(",", " ").split():
             if part.startswith("#") and len(part) >= 4:
                 tpl["theme_color"] = part[:7]
-                reply_bits.append(f"ตั้งสีหลักเป็น {tpl['theme_color']}")
+                reply_bits.append(
+                    f"Primary color set to {tpl['theme_color']}"
+                    if is_en
+                    else f"ตั้งสีหลักเป็น {tpl['theme_color']}"
+                )
                 break
     if "ซ่อนภาษี" in message or "hide vat" in msg or "no vat" in msg:
         tpl["show_vat"] = False
-        reply_bits.append("ซ่อนแถว VAT แล้ว")
+        reply_bits.append("VAT row hidden" if is_en else "ซ่อนแถว VAT แล้ว")
     if "แสดงภาษี" in message or "show vat" in msg:
         tpl["show_vat"] = True
-        reply_bits.append("แสดง VAT แล้ว")
+        reply_bits.append("VAT row shown" if is_en else "แสดง VAT แล้ว")
     if "logo" in msg or "โลโก้" in message:
         for part in message.split():
             if part.startswith("http"):
                 tpl["logo_url"] = part
-                reply_bits.append("ใส่โลโก้แล้ว")
+                reply_bits.append("Logo added" if is_en else "ใส่โลโก้แล้ว")
                 break
         else:
-            reply_bits.append("ส่ง URL โลโก้มาด้วย เช่น https://...")
+            reply_bits.append(
+                "Please include a logo URL, e.g. https://..."
+                if is_en
+                else "ส่ง URL โลโก้มาด้วย เช่น https://..."
+            )
     if not reply_bits:
         reply_bits.append(
-            "ปรับเทมเพลตจำลองแล้ว — ลองสั่งเช่น 'เปลี่ยนสีเป็น #16a34a' หรือ 'ซ่อนภาษี'"
+            "Template updated (demo) — try 'change color to #16a34a' or 'hide vat'"
+            if is_en
+            else "ปรับเทมเพลตจำลองแล้ว — ลองสั่งเช่น 'เปลี่ยนสีเป็น #16a34a' หรือ 'ซ่อนภาษี'"
         )
     tpl["version"] = int(tpl.get("version") or 1) + 1
     # persist mutation
@@ -262,5 +305,5 @@ def bot_chat(template_id: str, message: str) -> dict[str, Any]:
         if row["id"] == template_id:
             _ensure_templates()[i] = tpl
             break
-    html = render_preview_html(template_id)
+    html = render_preview_html(template_id, lang=lang)
     return {"reply": " · ".join(reply_bits), "preview_html": html, "template": copy.deepcopy(tpl)}

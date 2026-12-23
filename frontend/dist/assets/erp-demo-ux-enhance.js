@@ -14,107 +14,554 @@
   var LANG_KEY = "erp_ui_lang";
   var applyingLang = false;
 
-  // Longer keys first when applying (sorted at runtime).
-  var TH_TO_EN = {
-    "เมนู & ต้นทุนอาหาร": "Menu & Food Cost",
-    "เมนู & ต้นทุน": "Menu & Cost",
-    "เอกสารบัญชี": "Accounting Docs",
-    "ส่งคำขออนุมัติ": "Submit approval request",
-    "ส่งเข้าคิวอนุมัติทันที": "Submit to approval queue now",
-    "ทดสอบ / พิมพ์ Barcode แล้ว Enter": "Failover: type barcode + Enter if scanner is broken",
-    "โหมด (Context-aware)": "Mode (context-aware)",
-    "ยอดขาย (คั่นด้วย comma)": "Sales (comma-separated)",
-    "สแกนและดึงข้อมูล": "Scan & extract",
-    "รายชื่อพนักงาน": "Employees",
-    "เพิ่มพนักงาน": "Add employee",
-    "ประวัติการสแกน": "Scan history",
-    "อัปโหลด Invoice": "Upload Invoice",
-    "ประเภทเอกสาร": "Document type",
+  // 1) Exact trimmed-string dictionary (short/ambiguous Thai terms that must NEVER
+  //    match as substrings inside longer words, e.g. "ชื่อ" inside "เชื่อม", "ลา" inside "เวลา"/"ตลาด"/"กลาง").
+  var EXACT_TH_TO_EN = {
+    "ชื่อ": "Name",
+    "ลา": "Leave",
+    "เวลา": "Time",
+    "บันทึก": "Save",
+    "ค้นหา": "Search",
+    "แผนก": "Department",
+    "หัวข้อ": "Title",
+    "คำถาม": "Question",
+    "โมดูล": "Modules",
+    "ร้านอาหาร": "Restaurant",
+    "เงินเดือน": "Salary",
+    "สมาชิก": "Members",
+    "วัตถุดิบ": "Ingredients",
+    "เติมสต็อก": "Restock",
+    "เวลางาน": "Attendance",
+    "พนักงาน": "Employees",
+    "อนุมัติ": "Approve",
+    "ปฏิเสธ": "Reject",
+    "ยกเลิก": "Cancel",
+    "ตั้งค่า": "Settings",
+    "องค์กร": "Organization",
+    "ประวัติ": "History",
+    "ดูตัวอย่าง": "Preview",
+    "ออกเอกสาร": "Issue document",
+    "ส่งคำขอ": "Submit request",
     "คลังสินค้า": "Warehouse",
     "ข้อมูลร้าน": "Shop Info",
+    "ประเภทเอกสาร": "Document type",
+    "คุณ": "You",
+    "ปี": "Year",
+    "เดือน": "Month",
+    "รหัส": "Code",
+    "ลบ": "Delete",
+    "ราคา": "Price",
+    "จำนวน": "Qty",
+    "จำนวนวัน": "Days",
+    "ปริมาณ": "Quantity",
+    "ประเภท": "Type",
+    "ประเภทจ้าง": "Employment type",
+    "สถานะ": "Status",
+    "สถานะใหม่": "New status",
+    "รายละเอียด": "Details",
+    "หมายเหตุ": "Notes",
+    "เหตุผล": "Reason",
+    "ตำแหน่ง": "Position",
+    "ต้นทุน": "Cost",
+    "บัญชี": "Account",
+    "ธนาคาร": "Bank",
+    "บทบาท": "Role",
+    "บริบท": "Context",
+    "สาขา": "Branch",
+    "ลูกค้า": "Customer",
+    "ผู้ขอ": "Requester",
+    "ผู้ใช้": "User",
+    "รายการ": "Items",
+    "สัญญา": "Contract",
+    "คำสั่ง": "Command",
+    "คำอธิบาย": "Description",
+    "ช่องทาง": "Channel",
+    "งบประมาณ": "Budget",
+    "เมนู": "Menu",
+    "สูตร": "Recipe",
+    "หมวด": "Category",
+    "หมวดงาน": "Work category",
+    "แผนงาน": "Plan",
+    "แพลตฟอร์ม": "Platform",
+    "แพ็กเกจ": "Plan tier",
+    "เทมเพลต": "Template",
+    "เลขที่": "No.",
+    "เลขบัญชี": "Account No.",
+    "ผลลัพธ์": "Result",
+    "สำเร็จ": "Succeeded",
+    "ล้มเหลว": "Failed",
+    "รีเฟรช": "Refresh",
+    "อัปเดต": "Update",
+    "ดาวน์โหลด": "Download",
+    "อื่นๆ": "Other",
+    "ของหวาน": "Dessert",
+    "เครื่องดื่ม": "Drinks",
+    "อาหารจานหลัก": "Main dish",
+    "อาหารทานเล่น": "Appetizer",
+    "แพ้อาหาร": "Food allergy",
+    "ตอบลูกค้า": "Reply to guest",
+    "ตัดสต๊อก": "Stock deduct",
+    "หน่วยซื้อ": "Purchase unit",
+    "ราคาต่อหน่วย": "Unit price",
+    "วันเริ่ม": "Start date",
+    "วันสิ้นสุด": "End date",
+    "วันเริ่มงาน": "Start date",
+    "จากบทบาท": "From role",
+    "นิยามฟิลด์": "Field definitions",
+    "สร้างฟิลด์": "Create field",
+    "สร้างบทบาท": "Create role",
+    "เพิ่มสาขา": "Add branch",
+    "เพิ่มแผนก": "Add department",
+    "สร้าง Rule": "Create Rule",
+    "สร้าง PR": "Create PR",
+    "สร้างคำตอบ": "Generate reply",
+    "สร้างเมนูใหม่": "Create new menu",
+    "แก้ไขเมนู": "Edit menu",
+    "พร้อมใช้งาน": "Ready",
+    "รอผู้จัดการ": "Awaiting manager",
+    "ส่งต่อผู้จัดการ": "Escalate to manager",
+    "ส่งอนุมัติ": "Submit for approval",
+    "รัน Flow": "Run Flow",
+    "รัน Payroll": "Run Payroll",
+    "คำนวณ Payroll": "Calculate Payroll",
+    "รายการ Payroll": "Payroll Runs",
+    "รายการ PR": "PR List",
+    "ยื่นใบลา": "Submit Leave",
+    "ประเภทลา": "Leave Type",
+    "รหัสพนักงาน": "Employee Code",
+    "ชื่อ-นามสกุล": "Full Name",
+    "ชื่อร้าน": "Shop Name",
+    "ชื่อลูกค้า": "Customer Name",
+    "ชื่อสาขา": "Branch Name",
+    "ชื่อเมนู": "Menu Name",
+    "ชื่อวัตถุดิบ": "Ingredient Name",
+    "ชื่อองค์กร": "Organization Name",
+    "ชื่อสินค้า/บริการ": "Product / Service Name",
+    "ที่อยู่บริษัท": "Company Address",
+    "เข้าสู่ระบบ": "Sign in",
+    "สมัครใช้งาน": "Register",
+    "สมัครและเข้าใช้": "Register & Sign in",
+    "ขาย": "Sale",
+    "รับเงิน": "Collect Payment",
+    "ลงบัญชี": "Post to GL",
+    "฿": "THB",
+    "และ": "and",
+    "คุณมี": "You have",
+    "Peers มี": "Peers have",
+    "LINE ร้าน": "Shop LINE",
+    "Segment ร้าน": "Store Segment",
+    "SLA ตอบรีวิว": "Review Reply SLA",
+    "บริบทตลาด": "Market Context",
+    "บริบทแคมเปญ": "Campaign Context",
+    "กลุ่มเป้าหมาย": "Target Audience",
+    "เป้าหมายแคมเปญ": "Campaign Goal",
+    "ข้อความจากลูกค้า": "Customer Message",
+    "ข้อความลูกค้า:": "Customer message:",
+    "ข้อความที่แนะนำส่งลูกค้า": "Suggested reply to customer",
+    "นโยบายร้าน": "Store Policy",
+    "นโยบายคืนเงิน": "Refund Policy",
+    "นโยบายทำใหม่": "Remake Policy",
+    "ชดเชยความล่าช้า": "Delay Compensation",
+    "ความปลอดภัยอาหาร": "Food Safety",
+    "รูป vs ของจริง": "Photo vs Actual",
+    "บันทึกนโยบาย": "Save Policy",
+    "บันทึกนโยบายแล้ว": "Policy saved",
+    "บันทึกค่า": "Save Value",
+    "บันทึกการตั้งค่า": "Save Settings",
+    "บันทึกการเชื่อมต่อ": "Save Connection",
+    "บันทึก SSO": "Save SSO",
+    "บันทึกเวลาออกงาน": "Clock Out",
+    "บันทึกพนักงาน": "Save Employee",
+    "บันทึกเงินเดือน": "Save Salary",
+    "บันทึกเติมสต็อก": "Save Restock",
+    "บันทึกวัตถุดิบ": "Save Ingredient",
+    "เพิ่มวัตถุดิบ": "Add Ingredient",
+    "เพิ่มพนักงาน": "Add Employee",
+    "เลือกวัตถุดิบ": "Select Ingredient",
+    "มอบหมายสมาชิก": "Assign Member",
+    "ประวัติรัน": "Run History",
+    "ผลลัพธ์ AI": "AI Result",
+    "ผลลัพธ์ล่าสุด": "Latest Result",
+    "กลยุทธ์ & Insights": "Strategy & Insights",
+    "แคมเปญ AI": "AI Campaigns",
+    "รัน Post-campaign": "Run Post-campaign",
+    "รัน Pre-campaign": "Run Pre-campaign",
+    "รัน Train ก่อน": "Run Train first",
+    "กำลัง train…": "Training…",
+    "กำลังดำเนินการ…": "Processing…",
+    "กำลังรัน AI…": "Running AI…",
+    "กำลังอ่านเอกสาร…": "Reading document…",
+    "กำลังโหลด…": "Loading…",
+    "ยังไม่มี model": "No models yet",
+    "เลือกไฟล์ก่อน": "Choose a file first",
+    "เปิดใช้ SSO": "Enable SSO",
+    "เปิด opt-in ก่อน": "Enable opt-in first",
+    "เปิด opt-in ด้านซ้าย": "Enable opt-in on the left",
+    "โหลด Audit Events": "Load Audit Events",
+    "ออกเอกสารใหม่": "Issue New Document",
+    "เอกสารที่ออกแล้ว": "Issued Documents",
+    "ส่งให้ BOT": "Send to BOT",
+    "สร้าง PR จาก TOR": "Create PR from TOR",
+    "สร้าง Purchase Request": "Create Purchase Request",
+    "อัปเดตสถานะ PR": "Update PR Status",
+    "ใบขอซื้อ PR": "Purchase Request (PR)",
+    "ผู้ขาย / องค์กร": "Vendor / Organization",
+    "ลูกค้า / คู่ค้า": "Customer / Partner",
+    "รายการสินค้า/บริการ": "Line Items (Goods / Services)",
+    "อ้างอิงภายนอก": "External Reference",
+    "คงเหลือหลังรับ": "On-hand After Receipt",
+    "ต้นทุนรวม/จาน": "Total Cost / Dish",
+    "เมนูที่บันทึกแล้ว": "Saved Menus",
+    "เติมสต็อกแบบ Manual": "Manual Restock",
+    "ดู Journal Template": "View Journal Template",
+    "ดูแผนงาน Finance": "View Finance Plan",
+    "ดู default ของระบบ": "View system defaults",
+    "แผนงานบัญชี / GL": "Accounting Plan / GL",
+    "ตั้งค่าร้าน / ทีม": "Shop / Team Settings",
+    "ข้อมูลร้าน / องค์กร": "Shop Info / Organization",
+    "แผนก / RBAC": "Departments / RBAC",
+    "แพลตฟอร์มเดลิเวอรี่": "Delivery Platforms",
+    "หลักการ:": "Principle:",
+    "Athena วิเคราะห์": "Athena Analysis",
+    "Models ที่ active": "Active Models",
+    "ERP qty เพิ่ม": "ERP qty added",
+    "เทรนอาหาร / เมนูขายดี": "Food Trends / Top Menus",
+    "แนวโน้มรายได้ออเดอร์:": "Order revenue trend:",
+    "ออเดอร์ (ตัดสต๊อก + บัญชี):": "Orders (stock deduction + accounting):",
+    "เข้าร่วมเปรียบเทียบกับ peers": "Opt in to peer benchmarking",
+    "เปรียบเทียบข้ามร้าน (anonymized)": "Cross-store Benchmark (anonymized)",
+    "วิเคราะห์ข้ามบริบท (ร้านคุณ)": "Cross-context Analysis (your store)",
+    "ตอบลูกค้า (Post-guest)": "Guest Reply (Post-guest)",
+    "นโยบายร้าน (tenant)": "Store Policy (tenant)",
+    "บริบทออเดอร์ (ไม่บังคับ)": "Order context (optional)",
+    "ประเทศ (Country code)": "Country (Country code)",
+    "ราคา (THB)": "Price (THB)",
+    "ราคาขาย (บาท)": "Selling Price (THB)",
+    "ราคาซื้อ / หน่วย (บาท)": "Purchase Price / Unit (THB)",
+    "ยอด (บาท)": "Amount (THB)",
+    "คลัง (Warehouse)": "Warehouse",
+    "ชื่อร้าน (ถ้ามี)": "Shop Name (optional)",
+    "ชื่อร้านบนแพลตฟอร์ม": "Store Name on Platform",
+    "ชื่อบริษัท (ผู้ออกเอกสาร)": "Company Name (Issuer)",
+    "บริษัทของคุณ จำกัด": "Your Company Co., Ltd.",
+    "Manager ID (ถ้ามี)": "Manager ID (optional)",
+    "Tenant / สาขา": "Tenant / Branches",
+    "Contract / ข้อตกลง": "Contract / Agreement",
+    "OCR Invoice/TOR/สัญญา": "OCR Invoice / TOR / Contract",
+    "PO / Invoice / ใบเสร็จ + BOT": "PO / Invoice / Receipt + BOT",
+    "Terms of Reference — หา supplier": "Terms of Reference — find suppliers",
+    "Yield % (ใช้ได้จริงหลังเตรียม)": "Yield % (usable after prep)",
+    "ต้นทุน & สต๊อก (Yield-aware)": "Cost & Stock (Yield-aware)",
+    "ปริมาณรับเข้า (หน่วยซื้อ / gross)": "Received Qty (purchase unit / gross)",
+    "วัตถุดิบในสูตร (usable qty)": "Recipe Ingredients (usable qty)",
+    "ผลลัพธ์เต็ม (JSON)": "Full Result (JSON)",
+    "ผลลัพธ์เต็ม (workflow state)": "Full Result (workflow state)",
+    "เทมเพลต (ไม่เลือก = default)": "Template (blank = default)",
+    "แพลตฟอร์ม (คั่นด้วย comma)": "Platforms (comma-separated)",
+    "ไฟล์ (PNG, JPEG, WebP, PDF)": "File (PNG, JPEG, WebP, PDF)",
+    "เชื่อม SKU (ERP Stock)": "Link SKU (ERP Stock)",
+    "บันทึกเมนู & คำนวณต้นทุน": "Save Menu & Calculate Cost",
+    "บันทึกการตั้งค่า benchmark แล้ว": "Benchmark settings saved",
+    "เปิด workflow อนุมัติอัตโนมัติ": "Auto-start approval workflow",
+    "ไม่แสดงชื่อร้านอื่นเป็น reference": "Other store names are never shown as references",
+    "อัปเดตราคาแล้ว — คำนวณต้นทุนเมนู": "Price updated — recalculating menu cost",
+    "ต้องการออเดอร์แพลตฟอร์ม ≥ 5 รายการ": "Requires ≥ 5 platform orders",
+    "วันทำงาน (ถ้าไม่ระบุใช้จาก clock in)": "Work date (defaults to clock-in date)",
+    "Webhook secret (ใหม่ — ว่างถ้าไม่เปลี่ยน)": "Webhook secret (new — leave blank to keep)",
+    "Merchant / Store ID (จากแพลตฟอร์ม)": "Merchant / Store ID (from platform)",
+    "เช่น Shopee store id": "e.g. Shopee store id",
+    "เช่น กะเพราหมูกรอบ": "e.g. Crispy Pork Basil",
+    "เช่น ใบกระเพรา": "e.g. Holy basil",
+    "เช่น รับของจากตลาด": "e.g. Market purchase receipt",
+    "บอก BOT ว่าต้องการปรับรูปแบบอย่างไร...": "Tell the BOT how to customize the template...",
+    "+ เพิ่มบรรทัด": "+ Add line",
+    "+ เมนูใหม่": "+ New menu",
+    "+ สร้างเทมเพลตใหม่": "+ Create new template",
+    "— ค่าเริ่มต้น —": "— Default —",
+    "— เลือก —": "— Select —",
+    "— เลือกคลัง —": "— Select warehouse —",
+    "— เลือกวัตถุดิบ —": "— Select ingredient —",
+    "— ยังไม่เชื่อม —": "— Not linked —",
+    "— ยังไม่มีคลัง —": "— No warehouse yet —",
+    "พนักงาน ลา Payroll": "Employees · Leave · Payroll",
+    "ชื่อ (EN)": "Name (EN)",
+    "ดูใน models": "see in models",
+    "กด \"ดูตัวอย่าง\" หรือคุยกับ BOT": "Click \"Preview\" or chat with BOT",
+    "เพิ่มวัตถุดิบในแท็บ \"วัตถุดิบ\" ก่อน": "Add ingredients in the \"Ingredients\" tab first",
+    "เพิ่มวัตถุดิบในสูตรอย่างน้อย 1 รายการ": "Add at least 1 ingredient to the recipe",
+    "ขายเมนู → ตัดสต๊อกตามคอลัมน์ \"ตัดสต๊อก\"": "Sell menu → deduct stock per the \"Stock deduct\" column",
+    "สั่งปรับรูปแบบ เช่น \"เปลี่ยนสีเป็น #16a34a\", \"ซ่อนภาษี\", \"เพิ่ม logo https://...\"": "Style commands e.g. \"change color to #16a34a\", \"hide vat\", \"add logo https://...\"",
+    "Train จากข้อมูลร้านนี้": "Train from this store's data",
+    "ยังไม่มีประวัติ — ลองรันแท็บตอบลูกค้า": "No history yet — try running the Guest Reply tab",
+    "ยังไม่มีวัตถุดิบ — เพิ่มก่อนสร้างเมนู": "No ingredients yet — add one before creating a menu",
+    "ยังไม่มีรายการ — กรอกฟอร์มด้านซ้าย": "No items yet — fill out the form on the left",
+    "ยังไม่มี — กด Train หลังมีข้อมูลปิดวันหรือออเดอร์": "None yet — click Train after daily close or order data exists",
+    "ยังไม่ตั้งค่า (ดู docs/DOCUMENT_VISION.md)": "Not configured (see docs/DOCUMENT_VISION.md)",
+    "เชื่อม SKU + คลังที่แท็บวัตถุดิบก่อน": "Link SKU + Warehouse in the Ingredients tab first",
+    "Manual ที่นี่ → เติมสต็อก ERP ทันที": "Manual entry here → immediately restocks ERP inventory",
+    "สแกนใบเสร็จใน RestoChain → ส่งตรวจก่อนเติมสต็อก": "Scan receipt in RestoChain → submit for verification before restocking",
+    "รับของ / สแกนใบเสร็จ → เพิ่มสต๊อก ERP (ตาม SKU ที่เชื่อม)": "Receive goods / scan receipt → increase ERP stock (by linked SKU)",
+    "บันทึกรับของด้วยมือ — เติม ERP Stock ทันที (ไม่ผ่านขั้นตอนตรวจใบเสร็จ)": "Manual stock receipt — immediately restocks ERP (skips receipt verification)",
+    "กำหนดสูตรอาหาร + yield — เชื่อม ERP Stock สำหรับรับของเข้าและตัดสต๊อกตอนขาย": "Define recipes + yield — linked to ERP Stock for receiving and sales deduction",
+    "เปลี่ยนราคาซื้อ → อัปเดตวัตถุดิบ แล้วบันทึกเมนูใหม่เพื่อดู food cost ล่าสุด": "Change purchase price → update ingredient, then re-save menu to see latest food cost",
+    "ถ้าเปลี่ยนราคา ระบบจะคำนวณต้นทุนเมนูที่ใช้วัตถุดิบนี้ใหม่": "Changing price recalculates the cost of all menus using this ingredient",
+    "ตัวอย่างใบกระเพรา: yield 60% = ซื้อมาทั้งก้าน ใช้ได้แค่ 60% เป็นต้นทุนจริง": "Example (holy basil): 60% yield = bought with stems, only 60% usable for true cost",
+    "เตรียมเชื่อม Grab / LINE MAN / Shopee Food — webhook เข้า ERP": "Ready to connect Grab / LINE MAN / Shopee Food — webhooks into ERP",
+    "Marketing กลาง (Pre/Post) + ขาเชื่อม vertical — deploy รวม ERP ไม่แยก service": "Central Marketing (Pre/Post) + vertical legs — deployed inside ERP monolith",
+    "ขาเชื่อม Marketing ร้านอาหาร (leg `resto`) — อยู่ใน ERP เดียวกับ Marketing กลาง ไม่รวมเป็นเนื้อเดียว": "Restaurant Marketing leg (`resto`) — runs alongside Central Marketing in ERP",
+    "ค่าที่บันทึกจะ override default ของระบบ — ใช้ตอน AI ตอบลูกค้า": "Saved values override system defaults — used when AI replies to guests",
+    "Workflow แนะนำให้ผู้จัดการตรวจก่อนส่งข้อความ (HITL)": "Workflow recommends manager review before sending (HITL)",
+    "⚠ แนะนำส่งต่อผู้จัดการ / escalation": "⚠ Escalation to manager recommended",
+    "เปรียบเทียบกับร้านใน segment เดียวกัน — ส่งเฉพาะช่วง KPI แบบ anonymized ไม่เปิดรายได้จริง": "Benchmark against same-segment peers — shares anonymized KPI ranges only, never raw revenue",
+    "ใช้ข้อมูลของร้านคุณเท่านั้น — ปิดวัน, ออเดอร์แพลตฟอร์ม, food cost, sentiment ข้อมูล ≥30 วันใช้ sklearn · ≥90 วันใช้ Prophet (ถ้าติดตั้ง)": "Uses only your store's data — daily close, platform orders, food cost, sentiment (≥30d sklearn · ≥90d Prophet)",
+    "Audit, custom fields, business rules และ SSO": "Audit log, custom fields, business rules, and SSO",
+    "ข้อมูล tenant สาขา และแพ็กเกจ": "Tenant info, branches, and subscription tiers",
+    "บันทึกพนักงาน ใบลา เวลางาน และเงินเดือน": "Manage employees, leave requests, attendance, and payroll",
+    "บันทึกแผนก บทบาท และมอบหมายสมาชิก": "Manage departments, roles, and member assignments",
+    "บันทึกใบขอซื้อ (PR) และอัปเดตสถานะ": "Create purchase requests (PR) and update approval status",
+    "บันทึกคำขอ workflow ทั่วไป (generic, expense ฯลฯ)": "Submit general workflow requests (generic, expense, etc.)",
+    "บันทึกคำถามและข้อมูลยอดขายเพื่อวิเคราะห์ทางการเงิน": "Enter questions and sales figures for AI financial analysis",
+    "แผนงานบัญชี ภาษี และ GL ตามประเทศ — บันทึก flow การเงินที่สำคัญ": "Country-specific accounting, tax, and GL plan — record key finance flows",
+    "สร้าง PO, Invoice, ใบเสร็จ, ใบส่งของ — ปรับรูปแบบด้วย Template BOT": "Generate PO, Invoice, Receipt, Delivery Note — customize with Template BOT",
+    "อ่านเอกสารด้วย Google Cloud Vision — Invoice, TOR, สัญญา": "Extract documents via Google Cloud Vision — Invoice, TOR, Contract",
+    "สแกน Barcode (USB/Bluetooth HID), รับ-จ่ายสต็อก, ตั้งค่าร้าน": "Scan Barcode (USB/Bluetooth HID), stock in/out, shop settings",
+    "ไม่พบในระบบ — สร้าง SKU ใหม่และผูก barcode": "Not found — create a new SKU and bind this barcode",
+    "ERP Demo — ข้อมูลจำลองสำหรับทดลองใช้ (เข้าสู่ระบบที่ inz.lol ครั้งเดียว)": "ERP Demo — synthetic data trial sandbox (single sign-in at inz.lol)",
+    "ประวัติการรัน (30 รายการล่าสุด)": "Run history (last 30)",
+    "ขอบคุณสำหรับความคิดเห็น (ข้อความจำลอง)": "Thank you for your feedback (simulated draft)"
+  };
+
+  // 2) Safe multi-word phrases & prefixes/suffixes (sorted longest-first at runtime).
+  //    Never put ambiguous 2-3 char Thai words here!
+  var TH_TO_EN = {
+    "เสียบเครื่องสแกน USB หรือจับคู่ Bluetooth — ระบบตรวจจับ input เร็ว < 50ms อัตโนมัติ (Keyboard Emulation) · ดูหลักการใน ": "Plug in a USB scanner or pair Bluetooth — auto-detects fast input (<50ms Keyboard Emulation) · See details in ",
+    " = ปริมาณที่ตัดจากสต๊อกจริง (gross) เมื่อขาย 1 จาน": " = actual gross stock deducted per dish sold",
+    " เปรียบเทียบข้ามร้านใช้เฉพาะสถิติรวม —": " Cross-store comparison uses aggregated stats only —",
+    "แท็บร้านอาหารต้องการแพ็ก Micro+ พร้อม features ": "Restaurant tab requires Micro+ plan with features ",
+    "ใบแจ้งหนี้ค้างชำระ 3 รายการ — ทดสอบ aging / follow-up": "3 overdue invoices — test aging / follow-up",
+    "สินค้าใกล้จุดสั่งซื้อ 5 รายการ — ทดสอบสร้าง PR": "5 SKUs near reorder point — test PR creation",
+    "PR รออนุมัติหลายรายการ — ทดสอบ workflow": "Pending PR approvals — test workflow",
+    "มีพนักงานขาดโดยไม่มีใบลา — ทดสอบ HR alert": "Unexcused employee absence — test HR alert",
+    "PO รับของบางส่วน — ทดสอบ partial receive": "Partial PO receipt — test partial receive",
+    "จัดซื้อ 3 ช่วงงบ (≤10k / 10k–100k / >100k) — เปิด /procurement": "3-tier budget procurement (≤10k / 10k–100k / >100k) — open /procurement",
+    "สแกนเอกสารก่อนทุกกรณี — ใบเสร็จ/ใบกำกับส่งตัวจริงให้บัญชีตามหลัง": "Scan-first policy — send original tax docs to accounting later",
+    "ทดสอบ / พิมพ์ Barcode แล้ว Enter": "Failover: type barcode + Enter if scanner is broken",
+    "บันทึกสมุดรายวัน (Manual Journal)": "Enter journal entry",
+    "จัดซื้อมูลค่าสูง (>100,000)": "High-value procurement (>100,000)",
+    "จัดซื้อตามช่วงงบประมาณ": "Procurement by budget band",
+    "สร้างใบแจ้งหนี้ + ลงบัญชี": "Create invoice + post JE",
+    "รับชำระ + ลงบัญชี": "Receive payment + post JE",
+    "ผู้จัดการอนุมัติผู้ชนะ": "Manager approve winner",
+    "ลงทะเบียนผู้ประกอบการ": "Register vendor",
+    "บอร์ดประกาศสาธารณะ": "Public tender board",
+    "บันทึก Journal Entry": "Save journal entry",
+    "ส่งเข้าคิวอนุมัติทันที": "Submit to approval queue now",
+    "ยอดขาย (คั่นด้วย comma)": "Sales (comma-separated)",
+    "โหมด (Context-aware)": "Mode (context-aware)",
+    "ประกันสังคม (ลูกจ้าง 5%)": "Social Security (Employee 5%)",
+    "ประกันสังคม (นายจ้าง 5%)": "Social Security (Employer 5%)",
+    "ภาษีหัก ณ ที่จ่าย (ประมาณการ)": "Withholding Tax (Estimated)",
+    "เงินเดือน / Basic salary": "Basic salary",
+    "หักขาดงาน / สาย": "Absent / Late Deduction",
+    "ใบแจ้งหนี้ / Tax Invoice": "Tax Invoice",
+    "เจ้าของกิจการ / Owner": "Business Owner",
+    "ผู้จัดการฝ่ายบัญชี": "Accounting Manager",
+    "ผู้จัดการจัดซื้อ": "Procurement Manager",
+    "เจ้าหน้าที่จัดซื้อ": "Procurement Officer",
+    "เจ้าหน้าที่บัญชี": "Accounting Officer",
+    "สำนักงานใหญ่ สีลม": "Head Office (Silom)",
+    "บริษัท ไทยเทรด โซลูชันส์ จำกัด": "ThaiTrade Solutions Co., Ltd.",
+    "หัวหน้าคลัง": "Warehouse Supervisor",
+    "พนักงานคลัง": "Warehouse Staff",
+    "สาขาอโศก": "Asok Branch",
+    "ใบกำกับภาษี TH": "Thai Tax Invoice",
+    "ใบเสร็จรับเงิน TH": "Thai Receipt",
+    "ใบเสร็จรับเงิน": "Receipt",
+    "ใบสั่งซื้อ (PO)": "Purchase Order (PO)",
+    "ใบวางบิล": "Billing Note",
+    "ใบลดหนี้": "Credit Note",
+    "ใบเพิ่มหนี้": "Debit Note",
+    "ใบส่งของ": "Delivery Note",
+    "หนังสือรับรองหัก ณ ที่จ่าย": "Withholding Tax Certificate",
+    "ใบส่งมอบ/ตรวจรับ": "Delivery / Inspection Note",
+    "ใบสั่งซื้อ/สั่งจ้าง": "Purchase / Service Order",
+    "ใบกำกับภาษี": "Tax Invoice",
+    "ใบเสนอราคา": "Quotation",
+    "เอกสารสำคัญ": "Important Document",
+    "เอกสารอื่น": "Other Document",
+    "เมนู & ต้นทุนอาหาร": "Menu & Food Cost",
+    "เมนู & ต้นทุน": "Menu & Cost",
+    "เมนู & สูตร": "Menu & Recipe",
+    "องค์กร (Organization)": "Organization",
+    "ประวัติการสแกน (": "Scan history (",
+    "รายชื่อพนักงาน (": "Employees (",
+    "วัตถุดิบในระบบ (": "Ingredients in DB (",
+    "รายการรออนุมัติ — ": "pending approvals — ",
+    "บริบทที่มีข้อมูล ": "Contexts with data ",
+    "คำแนะนำ supplier: ": "Supplier recommendation: ",
+    " — กำลังประมวลผล…": " — processing…",
+    "สแกนและดึงข้อมูล": "Scan & extract",
+    "ลงบัญชีอัตโนมัติ": "Auto-post to GL",
+    "สร้างเทมเพลตใหม่": "Create new template",
+    "ภาษีหัก ณ ที่จ่าย": "Withholding tax",
+    "ออกเอกสาร + PDF": "Issue document + PDF",
+    "ส่งคำขออนุมัติ": "Submit approval request",
+    "ประวัติการสแกน": "Scan history",
+    "อัปโหลด Invoice": "Upload Invoice",
+    "ออก PO / สัญญา": "Issue PO / contract",
+    "ตรวจรับส่งมอบ": "Accept delivery",
+    "ใบแจ้งหนี้ผู้ขาย": "Vendor invoice",
+    "รันเงินเดือน (TH)": "Run payroll (TH)",
+    "บัญชีแยกประเภท": "General Ledger",
+    "สลิปเงินเดือน": "Payslip",
+    "วันลาคงเหลือ": "Leave balance",
+    "รายชื่อพนักงาน": "Employees",
+    "ตัวอย่างเอกสาร": "Document preview",
+    "เทมเพลต + BOT": "Template + BOT",
+    "เลือกเทมเพลต": "Select template",
     "สแกน Barcode": "Scan Barcode",
-    "ค้นหา SKU": "Lookup SKU",
     "รับเข้า (+1)": "Stock in (+1)",
     "จ่ายออก (-1)": "Stock out (-1)",
     "นับสต็อก (-1)": "Stocktake (-1)",
-    "— ยังไม่มีคลัง —": "— No warehouse yet —",
+    "ยังไม่ตั้งค่า": "Not configured",
+    "Payload (JSON)": "Details (plain text — no JSON required)",
+    "เอกสารบัญชี": "Accounting Docs",
+    "ประกันสังคม": "Social Security (SSO)",
+    "หักขาด / สาย": "Absent / late deduction",
+    "รัน Pre-campaign": "Run Pre-campaign",
+    "รัน Post-campaign": "Run Post-campaign",
+    "PR เงินสดยืม mock ": "Petty cash PR mock ",
+    "PR งบกลาง mock ": "Mid-budget PR mock ",
+    "PR งบสูง mock ": "High-budget PR mock ",
+    "PR เงินสดยืม — ": "Petty cash PR — ",
+    "PR งบกลาง — ": "Mid-budget PR — ",
+    "PR งบสูง — ": "High-budget PR — ",
+    "PR สูงบ — ": "High-budget PR — ",
+    "ร้านอุปกรณ์ใกล้เคียง": "Local Hardware & Supplies",
+    "วัสดุสำนักงานด่วน": "Urgent office supplies",
+    "ร้านเงินสด": "Cash Vendor",
+    "น้ำยาทำความสะอาด": "Cleaning Solution",
+    "สายชาร์จ USB-C": "USB-C Charging Cable",
+    "กล่องพัสดุ": "Shipping Box",
+    "ข้าวสาร 5kg": "Jasmine Rice 5kg",
+    "กระดาษ A4": "A4 Paper",
+    "ผ้าเช็ดตัว": "Bath Towel",
+    "ครีมบำรุง": "Moisturizer Cream",
+    "ขนมถุง": "Packaged Snacks",
+    "น้ำดื่ม": "Drinking Water",
+    "เทปใส": "Clear Tape",
+    "(TOR แนบ)": "(TOR attached)",
+    "(มาตรฐาน)": "(Standard)",
+    "รออนุมัติ (": "Pending approval (",
+    "รายการ PR (": "PR List (",
+    "สมาชิก (": "Members (",
+    "แผนก (": "Departments (",
+    "บทบาท (": "Roles (",
+    "สาขา (": "Branches (",
+    "สมุดรายวัน": "Journal Entry",
+    "งบทดลอง": "Trial Balance",
+    "บันทึก JE": "Enter JE",
+    "AI พิจารณา": "AI evaluate",
+    "แจ้งบัญชี": "Notify accounting",
+    "ตั้งเจ้าหนี้": "Post AP",
+    "ค้นหา SKU": "Lookup SKU",
     "คำถาม CFO": "CFO question",
     "คำตอบ CFO": "CFO answer",
-    "ถาม CFO": "Ask CFO",
-    "ถาม Athena": "Ask Athena",
     "สร้าง Brief": "Create brief",
-    "รัน Pre-campaign": "Run Pre-campaign",
-    "Payload (JSON)": "Details (plain text — no JSON required)",
-    "ยังไม่ตั้งค่า": "Not configured",
-    "เติมสต็อก": "Restock",
-    "วัตถุดิบ": "Ingredients",
-    "สมาชิก": "Members",
-    "เงินเดือน": "Salary",
-    "ร้านอาหาร": "Restaurant",
-    "โมดูล": "Modules",
-    "คำถาม": "Question",
-    "แผนก": "Department",
-    "หัวข้อ": "Title",
-    "ส่งคำขอ": "Submit request",
-    "ชื่อ": "Name",
-    "ลา": "Leave",
-    "เวลางาน": "Attendance",
-    "พนักงาน": "Employees",
-    "เมนู & สูตร": "Menu & Recipe",
-    "บันทึกวัตถุดิบ": "Save ingredient",
-    "เพิ่มวัตถุดิบ": "Add ingredient",
-    "ดูตัวอย่าง": "Preview",
-    "ออกเอกสาร": "Issue document",
-    "ประวัติ": "History",
-    "เทมเพลต + BOT": "Template + BOT",
-    "เลือกเทมเพลต": "Select template",
-    "สร้างเทมเพลตใหม่": "Create new template",
-    "ตัวอย่างเอกสาร": "Document preview",
-    "อนุมัติ": "Approve",
-    "ปฏิเสธ": "Reject",
-    "บันทึก": "Save",
-    "ยกเลิก": "Cancel",
-    "ค้นหา": "Search",
-    "ตั้งค่า": "Settings",
-    "องค์กร": "Organization",
-    "องค์กร (Organization)": "Organization",
-    "สมุดรายวัน": "Journal Entry",
-    "บัญชีแยกประเภท": "General Ledger",
-    "งบทดลอง": "Trial Balance",
-    "ลงบัญชีอัตโนมัติ": "Auto-post to GL",
-    "สร้างใบแจ้งหนี้ + ลงบัญชี": "Create invoice + post JE",
-    "รับชำระ + ลงบัญชี": "Receive payment + post JE",
-    "บันทึก JE": "Enter JE",
-    "บันทึกสมุดรายวัน (Manual Journal)": "Enter journal entry",
-    "บันทึก Journal Entry": "Save journal entry",
-    "สลิปเงินเดือน": "Payslip",
-    "วันลาคงเหลือ": "Leave balance",
-    "ประกันสังคม": "Social Security (SSO)",
-    "ภาษีหัก ณ ที่จ่าย": "Withholding tax",
-    "หักขาด / สาย": "Absent / late deduction",
-    "รันเงินเดือน (TH)": "Run payroll (TH)",
-    "จัดซื้อตามช่วงงบประมาณ": "Procurement by budget band",
-    "จัดซื้อมูลค่าสูง (>100,000)": "High-value procurement (>100,000)",
-    "ลงทะเบียนผู้ประกอบการ": "Register vendor",
-    "บอร์ดประกาศสาธารณะ": "Public tender board",
-    "AI พิจารณา": "AI evaluate",
-    "ผู้จัดการอนุมัติผู้ชนะ": "Manager approve winner",
-    "ออก PO / สัญญา": "Issue PO / contract",
-    "ตรวจรับส่งมอบ": "Accept delivery",
-    "แจ้งบัญชี": "Notify accounting",
-    "ใบแจ้งหนี้ผู้ขาย": "Vendor invoice",
-    "ตั้งเจ้าหนี้": "Post AP",
+    "ถาม Athena": "Ask Athena",
+    "ถาม CFO": "Ask CFO",
+    "ลาพักร้อน": "Annual Leave",
+    "ลาป่วย": "Sick Leave",
+    "ลากิจ": "Personal Leave",
+    " THB/เดือน": " THB/month",
+    " ร้าน · segment": " stores · segment",
+    " ร้าน ·": " stores ·",
+    " รายการ": " items",
+    " — สุทธิ ": " — Net ",
+    "เลขสัญญา: ": "Contract No.: ",
+    "ลงทะเบียน: ": "Registered: ",
+    "งบประมาณ: ": "Budget: ",
+    "กำหนดส่ง: ": "Due date: ",
+    "ยอดรวม: ": "Total: ",
+    "มูลค่า: ": "Value: ",
+    "ผู้ขาย: ": "Vendor: ",
+    "วันที่: ": "Date: ",
+    "สิ้นสุด: ": "End: ",
+    "เริ่ม: ": "Start: ",
+    "เลขที่: ": "No.: ",
+    "ล่าสุด: ": "Latest: ",
+    "หัวข้อ: ": "Title: ",
+    "เชื่อมกับ ": "Linked to ",
+    "อัปโหลด ": "Upload ",
+    "พบจาก ": "Found from ",
+    "ซ่อนแถว VAT แล้ว": "VAT row hidden",
+    "แสดง VAT แล้ว": "VAT row shown",
+    "ใส่โลโก้แล้ว": "Logo added",
+    "ห้างหุ้นส่วนจำกัด": "Ltd., Part.",
+    "จำกัด (มหาชน)": "PCL",
+    " จำกัด": " Co., Ltd.",
+    "พระรามเก้า ดิสทริบิวชัน": "Rama IX Distribution",
+    "เจริญกรุง คอมเมิร์ซ": "Charoenkrung Commerce",
+    "คลองเตย โลจิสติกส์": "Khlong Toei Logistics",
+    "บางคอแหลม ค้าปลีก": "Bang Kho Laem Retail",
+    "หัวลำโพง อิมปอร์ต": "Hua Lamphong Import",
+    "ดินแดง พาร์ทเนอร์": "Din Daeng Partners",
+    "บางกะปิ เซอร์วิส": "Bangkapi Service",
+    "อ่อนนุช เซ็นเตอร์": "On Nut Center",
+    "บางนา เทรดดิ้ง": "Bangna Trading",
+    "ลาดพร้าว สโตร์": "Lat Phrao Store",
+    "ยานนาวา ซัพพลาย": "Yan Nawa Supply",
+    "สาทร ซัพพลาย": "Sathorn Supply",
+    "รัชดา โฮลเซล": "Ratchada Wholesale",
+    "ซิโลม รีเทล": "Silom Retail",
+    "อโศก มาร์ท": "Asok Mart",
+    "ประเสริฐ": "Prasert",
+    "ชัยวัฒน์": "Chaiwat",
+    "วราภรณ์": "Waraporn",
+    "พิมพ์ใจ": "Pimjai",
+    "ศิริพร": "Siriporn",
+    "สุรชัย": "Surachai",
+    "สมหญิง": "Somying",
+    "สมชาย": "Somchai",
+    "อนุชา": "Anucha",
+    "อารีย์": "Aree",
+    "วิชัย": "Wichai",
+    "กมล": "Kamon",
+    "ปิยะ": "Piya",
+    "นภา": "Napa",
+    "ธนา": "Thana",
+    "มณี": "Manee",
+    "วงศ์ใหญ่": "Wongyai",
+    "สุขสันต์": "Suksan",
+    "ตั้งตรง": "Tangtrong",
+    "แสงทอง": "Saengthong",
+    "ศรีสุข": "Srisuk",
+    "ทองดี": "Thongdee",
+    "แซ่ลี้": "Sae-Lee",
+    "บุญมา": "Boonma",
+    "พานิช": "Panich",
+    "วัฒนา": "Wattana",
+    "เจริญ": "Charoen",
+    "อรุณ": "Arun",
+    "มีสุข": "Meesuk",
+    "ใจดี": "Jaidee",
+    "รักดี": "Rakdee"
   };
 
-  var EN_TO_TH = {};
-  Object.keys(TH_TO_EN).forEach(function (th) {
-    EN_TO_TH[TH_TO_EN[th]] = th;
-  });
+  // 3) Dynamic regex rules for interpolated Thai templates from SPA/API.
+  var REGEX_TH_TO_EN = [
+    [/^(\s*·\s*.+?)\s+สำเร็จ(\s*)$/, "$1 succeeded$2"],
+    [/^(\s*\d+)\s*วัน(\s*)$/, "$1 days$2"],
+    [/^บันทึกการเชื่อมต่อ\s+(.+?)\s+แล้ว$/, "Saved connection for $1"],
+    [/^Train สำเร็จ — (\d+) models \(engine: (.+?)\)$/, "Training succeeded — $1 models (engine: $2)"],
+    [/^สถานะ:\s*(.+?)\s*—\s*ต้องการข้อมูลมากขึ้น \(ปิดวัน \/ ออเดอร์ \/ แชทลูกค้า\)$/, "Status: $1 — needs more data (daily close / orders / guest chats)"],
+    [/^เทมเพลตใหม่ \((.+?)\)$/, "New template ($1)"],
+    [/^ตั้งสีหลักเป็น\s+(.+)$/, "Primary color set to $1"],
+    [/^ส่ง URL โลโก้มาด้วย เช่น (.+)$/, "Please include a logo URL, e.g. $1"],
+    [/^ปรับเทมเพลตจำลองแล้ว — ลองสั่งเช่น 'เปลี่ยนสีเป็น #16a34a' หรือ 'ซ่อนภาษี'$/, "Template updated (demo) — try 'change color to #16a34a' or 'hide vat'"]
+  ];
 
   var TH_KEYS = Object.keys(TH_TO_EN).sort(function (a, b) {
-    return b.length - a.length;
-  });
-  var EN_KEYS = Object.keys(EN_TO_TH).sort(function (a, b) {
     return b.length - a.length;
   });
 
@@ -132,6 +579,26 @@
     } catch (e) {}
   }
 
+  // Forward active UI language to backend APIs via X-ERP-Lang header.
+  (function installFetchLangHeader() {
+    if (!window.fetch || window.fetch.__erpLangWrapped) return;
+    var origFetch = window.fetch.bind(window);
+    var wrapped = function (input, init) {
+      try {
+        var url = typeof input === "string" ? input : input && input.url ? input.url : "";
+        if (url && (url.indexOf("/api/") === 0 || url.indexOf(location.origin + "/api/") === 0)) {
+          init = init ? Object.assign({}, init) : {};
+          var hdrs = new Headers(init.headers || (typeof input !== "string" && input && input.headers) || undefined);
+          if (!hdrs.has("X-ERP-Lang")) hdrs.set("X-ERP-Lang", getLang());
+          init.headers = hdrs;
+        }
+      } catch (e) {}
+      return origFetch(input, init);
+    };
+    wrapped.__erpLangWrapped = true;
+    window.fetch = wrapped;
+  })();
+
   function token() {
     try {
       return localStorage.getItem("erp_access_token") || "open-demo-sandbox";
@@ -146,7 +613,11 @@
 
   function authHeaders() {
     ensureDemoToken();
-    return { Authorization: "Bearer " + token(), "Content-Type": "application/json" };
+    return {
+      Authorization: "Bearer " + token(),
+      "Content-Type": "application/json",
+      "X-ERP-Lang": getLang()
+    };
   }
 
   function tPair(th, en) {
@@ -154,13 +625,47 @@
   }
 
   function mapString(str, toEn) {
-    if (!str) return str;
+    if (!str || !toEn) return str;
+    if (!/[\u0E00-\u0E7F]/.test(str)) return str;
+
+    // Preserve surrounding whitespace while checking exact match.
+    var lead = (str.match(/^\s*/) || [""])[0];
+    var trail = (str.match(/\s*$/) || [""])[0];
+    var core = str.slice(lead.length, str.length - trail.length);
+
+    if (Object.prototype.hasOwnProperty.call(EXACT_TH_TO_EN, str)) {
+      return EXACT_TH_TO_EN[str];
+    }
+    if (core && Object.prototype.hasOwnProperty.call(EXACT_TH_TO_EN, core)) {
+      return lead + EXACT_TH_TO_EN[core] + trail;
+    }
+
     var out = str;
-    var keys = toEn ? TH_KEYS : EN_KEYS;
-    var dict = toEn ? TH_TO_EN : EN_TO_TH;
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      if (out.indexOf(k) >= 0) out = out.split(k).join(dict[k]);
+    // Dynamic regex templates first.
+    for (var r = 0; r < REGEX_TH_TO_EN.length; r++) {
+      var rule = REGEX_TH_TO_EN[r];
+      if (rule[0].test(out)) {
+        out = out.replace(rule[0], rule[1]);
+      }
+    }
+
+    // Safe multi-word / prefix / suffix phrases (longest first).
+    for (var i = 0; i < TH_KEYS.length; i++) {
+      var k = TH_KEYS[i];
+      if (out.indexOf(k) >= 0) out = out.split(k).join(TH_TO_EN[k]);
+    }
+
+    // Re-check exact map if phrase replacement reduced remaining core to an exact key.
+    var outLead = (out.match(/^\s*/) || [""])[0];
+    var outTrail = (out.match(/\s*$/) || [""])[0];
+    var outCore = out.slice(outLead.length, out.length - outTrail.length);
+    if (outCore && Object.prototype.hasOwnProperty.call(EXACT_TH_TO_EN, outCore)) {
+      return outLead + EXACT_TH_TO_EN[outCore] + outTrail;
+    }
+
+    // Final cleanup: if "ดูใน models" appeared inside dynamic Train output.
+    if (out.indexOf("ดูใน models") >= 0) {
+      out = out.split("ดูใน models").join("see in models");
     }
     return out;
   }
@@ -169,10 +674,16 @@
     if (!node || node.nodeType !== 3) return;
     var p = node.parentElement;
     if (p && (p.id === "erp-demo-lang-toggle" || (p.closest && p.closest("#erp-demo-lang-toggle")))) return;
-    if (p && (p.tagName === "SCRIPT" || p.tagName === "STYLE" || p.tagName === "CODE" || p.tagName === "PRE")) return;
+    if (p && (p.tagName === "SCRIPT" || p.tagName === "STYLE")) return;
 
     var raw = node.nodeValue;
     if (!raw || !raw.trim()) return;
+
+    // Skip raw JSON dumps in PRE/CODE, but still translate human-readable Thai messages.
+    if (p && (p.tagName === "CODE" || p.tagName === "PRE")) {
+      var trimmed = raw.trim();
+      if (trimmed[0] === "{" || trimmed[0] === "[") return;
+    }
 
     // Thai chars mean SPA refreshed the label — keep original in sync.
     if (/[\u0E00-\u0E7F]/.test(raw)) node.__erpOrig = raw;
@@ -190,9 +701,11 @@
     var cur = el.getAttribute(attr);
     if (cur == null) return;
     var key = "__erpOrig_" + attr;
+    // Always sync original if SPA updated the attribute to a new Thai string.
+    if (/[\u0E00-\u0E7F]/.test(cur)) el[key] = cur;
     if (el[key] == null) el[key] = cur;
-    if (toEn) el.setAttribute(attr, mapString(el[key], true));
-    else el.setAttribute(attr, el[key]);
+    var nextVal = toEn ? mapString(el[key], true) : el[key];
+    if (nextVal !== cur) el.setAttribute(attr, nextVal);
   }
 
   function translateTree(root, toEn, onlyNew) {
@@ -204,11 +717,31 @@
       translateTextNode(n, toEn);
     }
     if (root.querySelectorAll) {
-      root.querySelectorAll("input[placeholder], textarea[placeholder], [title]").forEach(function (el) {
-        if (el.closest && el.closest("#erp-demo-lang-toggle")) return;
-        if (onlyNew && el.__erpOrig_placeholder != null) return;
-        translateAttr(el, "placeholder", toEn);
-        translateAttr(el, "title", toEn);
+      root
+        .querySelectorAll(
+          "input[placeholder], textarea[placeholder], [title], [aria-label], input[type='submit'], input[type='button']"
+        )
+        .forEach(function (el) {
+          if (el.closest && el.closest("#erp-demo-lang-toggle")) return;
+          if (el.hasAttribute("placeholder")) translateAttr(el, "placeholder", toEn);
+          if (el.hasAttribute("title")) translateAttr(el, "title", toEn);
+          if (el.hasAttribute("aria-label")) translateAttr(el, "aria-label", toEn);
+          if (
+            el.tagName === "INPUT" &&
+            (el.type === "submit" || el.type === "button") &&
+            el.hasAttribute("value")
+          ) {
+            translateAttr(el, "value", toEn);
+          }
+        });
+
+      // Also translate same-origin preview iframes (e.g. Accounting Docs HTML preview).
+      root.querySelectorAll("iframe").forEach(function (fr) {
+        try {
+          if (fr.contentDocument && fr.contentDocument.body) {
+            translateTree(fr.contentDocument.body, toEn, onlyNew);
+          }
+        } catch (e) {}
       });
     }
   }
@@ -392,7 +925,7 @@
       var labels = document.querySelectorAll("label");
       for (var i = 0; i < labels.length; i++) {
         var t = (labels[i].textContent || "").trim();
-        var en = TH_TO_EN[labelText] || labelText;
+        var en = EXACT_TH_TO_EN[labelText] || TH_TO_EN[labelText] || labelText;
         if (t !== labelText && t !== en) continue;
         var input = labels[i].nextElementSibling;
         if (!input || input.tagName !== "INPUT" || input.getAttribute("data-erp-select")) continue;
@@ -494,7 +1027,8 @@
       if (existing) existing.remove();
       return;
     }
-    if (existing) return;
+    if (existing && !rebuild) return;
+    if (existing && rebuild) existing.remove();
     var main = document.querySelector("main") || document.querySelector("#root");
     if (!main) return;
     var card = document.createElement("div");
@@ -502,24 +1036,63 @@
     card.className = "card";
     card.style.cssText = "margin:1rem 0;padding:1rem;border:1px dashed rgba(10,10,10,.28);border-radius:8px";
     card.innerHTML =
-      "<h3 style='margin-top:0'>Documents — scan upload + manual failover</h3>" +
-      "<p style='color:rgba(10,10,10,.62);font-size:0.85rem;margin-top:0'>Primary: upload a scan file. Failover: if the scanner/OCR is broken, fill the manual form below.</p>" +
+      "<h3 style='margin-top:0'>" +
+      tPair("เอกสาร — อัปโหลดสแกน + กรอกด้วยมือ (สำรอง)", "Documents — scan upload + manual failover") +
+      "</h3>" +
+      "<p style='color:rgba(10,10,10,.62);font-size:0.85rem;margin-top:0'>" +
+      tPair(
+        "หลัก: อัปโหลดไฟล์สแกน · สำรอง: หากเครื่องสแกน/OCR ใช้งานไม่ได้ ให้กรอกฟอร์มด้านล่าง",
+        "Primary: upload a scan file. Failover: if the scanner/OCR is broken, fill the manual form below."
+      ) +
+      "</p>" +
       "<div style='padding:0.75rem;margin-bottom:1rem;border:1px solid rgba(10,10,10,.14);border-radius:0;background:rgba(10,10,10,.04)'>" +
-      "<div style='font-weight:600;margin-bottom:0.35rem'>1) Upload file scan</div>" +
-      "<label>Scan file (PNG, JPEG, WebP, PDF)</label>" +
+      "<div style='font-weight:600;margin-bottom:0.35rem'>" +
+      tPair("1) อัปโหลดไฟล์สแกน", "1) Upload file scan") +
+      "</div>" +
+      "<label>" +
+      tPair("ไฟล์สแกน (PNG, JPEG, WebP, PDF)", "Scan file (PNG, JPEG, WebP, PDF)") +
+      "</label>" +
       "<input type='file' accept='image/png,image/jpeg,image/webp,application/pdf' data-scan-file />" +
-      "<div style='margin-top:0.5rem'><button type='button' class='btn btn-primary' data-scan-upload>Upload &amp; extract</button>" +
+      "<div style='margin-top:0.5rem'><button type='button' class='btn btn-primary' data-scan-upload>" +
+      tPair("อัปโหลด & ดึงข้อมูล", "Upload &amp; extract") +
+      "</button>" +
       "<span data-scan-status style='margin-left:0.75rem;font-size:0.85rem;color:rgba(10,10,10,.62)'></span></div>" +
       "</div>" +
-      "<div style='font-weight:600;margin-bottom:0.35rem'>2) Manual entry (scanner / OCR failover)</div>" +
-      "<label>Document type</label>" +
-      "<select data-f='doc_type'><option value='invoice'>Invoice</option><option value='tor'>TOR</option><option value='contract'>Contract</option></select>" +
-      "<label>Vendor</label><input data-f='vendor' required placeholder='Vendor name' />" +
-      "<label>Invoice / ref no.</label><input data-f='invoice_number' placeholder='INV-2026-0001' />" +
-      "<label>Total (THB)</label><input data-f='total' type='number' step='0.01' placeholder='0' />" +
-      "<label>Line description</label><input data-f='line_desc' placeholder='What was purchased' />" +
-      "<label>Notes</label><textarea data-f='notes' rows='2' placeholder='Optional notes'></textarea>" +
-      "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-manual-save>Save manual entry</button>" +
+      "<div style='font-weight:600;margin-bottom:0.35rem'>" +
+      tPair("2) กรอกเอกสารด้วยมือ (สำรองเมื่อสแกน/OCR ขัดข้อง)", "2) Manual entry (scanner / OCR failover)") +
+      "</div>" +
+      "<label>" +
+      tPair("ประเภทเอกสาร", "Document type") +
+      "</label>" +
+      "<select data-f='doc_type'><option value='invoice'>" +
+      tPair("ใบแจ้งหนี้ (Invoice)", "Invoice") +
+      "</option><option value='tor'>TOR</option><option value='contract'>" +
+      tPair("สัญญา (Contract)", "Contract") +
+      "</option></select>" +
+      "<label>" +
+      tPair("ผู้ขาย", "Vendor") +
+      "</label><input data-f='vendor' required placeholder='" +
+      tPair("ชื่อผู้ขาย", "Vendor name") +
+      "' />" +
+      "<label>" +
+      tPair("เลขที่ใบแจ้งหนี้ / อ้างอิง", "Invoice / ref no.") +
+      "</label><input data-f='invoice_number' placeholder='INV-2026-0001' />" +
+      "<label>" +
+      tPair("ยอดรวม (THB)", "Total (THB)") +
+      "</label><input data-f='total' type='number' step='0.01' placeholder='0' />" +
+      "<label>" +
+      tPair("รายละเอียดรายการ", "Line description") +
+      "</label><input data-f='line_desc' placeholder='" +
+      tPair("รายการที่จัดซื้อ", "What was purchased") +
+      "' />" +
+      "<label>" +
+      tPair("หมายเหตุ", "Notes") +
+      "</label><textarea data-f='notes' rows='2' placeholder='" +
+      tPair("หมายเหตุเพิ่มเติม", "Optional notes") +
+      "'></textarea>" +
+      "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-manual-save>" +
+      tPair("บันทึกข้อมูลเอกสาร", "Save manual entry") +
+      "</button>" +
       "<span data-manual-status style='margin-left:0.75rem;font-size:0.85rem;color:rgba(10,10,10,.62)'></span></div>";
 
     // Prefer placing under Document Intelligence header; avoid leaking into other modules.
@@ -537,13 +1110,13 @@
       var st = card.querySelector("[data-scan-status]");
       var file = input && input.files && input.files[0];
       if (!file) {
-        st.textContent = "Choose a scan file first";
+        st.textContent = tPair("กรุณาเลือกไฟล์สแกนก่อน", "Choose a scan file first");
         st.style.color = "#b91c1c";
         return;
       }
       var fd = new FormData();
       fd.append("file", file);
-      st.textContent = "Uploading scan…";
+      st.textContent = tPair("กำลังอัปโหลดไฟล์สแกน…", "Uploading scan…");
       st.style.color = "rgba(10,10,10,.62)";
       fetch("/api/documents/scan", {
         method: "POST",
@@ -557,11 +1130,16 @@
         })
         .then(function (res) {
           if (!res.ok) {
-            st.textContent = res.d.detail || "Upload failed";
+            st.textContent = res.d.detail || tPair("อัปโหลดไม่สำเร็จ", "Upload failed");
             st.style.color = "#b91c1c";
             return;
           }
-          st.textContent = "Scan saved " + (res.d.id || "") + " (" + (res.d.status || "parsed") + ")";
+          st.textContent =
+            tPair("บันทึกสแกนแล้ว ", "Scan saved ") +
+            (res.d.id || "") +
+            " (" +
+            (res.d.status || "parsed") +
+            ")";
           st.style.color = "#15803d";
         })
         .catch(function (err) {
@@ -576,7 +1154,7 @@
         body[el.getAttribute("data-f")] = el.value;
       });
       var st = card.querySelector("[data-manual-status]");
-      st.textContent = "Saving…";
+      st.textContent = tPair("กำลังบันทึก…", "Saving…");
       fetch("/api/documents/manual", {
         method: "POST",
         headers: authHeaders(),
@@ -589,11 +1167,14 @@
         })
         .then(function (res) {
           if (!res.ok) {
-            st.textContent = res.d.detail || "Save failed";
+            st.textContent = res.d.detail || tPair("บันทึกไม่สำเร็จ", "Save failed");
             st.style.color = "#b91c1c";
             return;
           }
-          st.textContent = "Saved " + (res.d.id || "") + " — refresh history if needed";
+          st.textContent =
+            tPair("บันทึกแล้ว ", "Saved ") +
+            (res.d.id || "") +
+            tPair(" — รีเฟรชประวัติหากต้องการดูรายการล่าสุด", " — refresh history if needed");
           st.style.color = "#15803d";
         })
         .catch(function (err) {
@@ -603,13 +1184,15 @@
     });
   }
 
-  function enhanceAddIngredientToDb() {
+  function enhanceAddIngredientToDb(rebuild) {
+    rebuild = !!rebuild;
     var existing = document.getElementById("erp-demo-add-ingredient");
     if (!isRestoMenuPage()) {
       if (existing) existing.remove();
       return;
     }
-    if (existing) return;
+    if (existing && !rebuild) return;
+    if (existing && rebuild) existing.remove();
     var main = document.querySelector("main") || document.querySelector("#root");
     if (!main) return;
     var card = document.createElement("div");
@@ -618,14 +1201,37 @@
     card.style.cssText =
       "margin:1rem 0;padding:1rem;border:1px dashed rgba(10,10,10,.35);border-radius:0;background:rgba(10,10,10,.04)";
     card.innerHTML =
-      "<h3 style='margin-top:0'>Add ingredient to database</h3>" +
-      "<p style='color:rgba(10,10,10,.62);font-size:0.85rem;margin-top:0'>Not the same as “+ add line” in a recipe. Use this when the ingredient is missing from the dropdown / database.</p>" +
-      "<label>Ingredient name</label><input data-ing='name' required placeholder='e.g. Holy basil' />" +
-      "<label>Unit</label><select data-ing='unit'><option>g</option><option>kg</option><option>ml</option><option>l</option><option>pcs</option></select>" +
-      "<label>Yield % (usable after prep)</label><input data-ing='yield_pct' type='number' min='1' max='100' step='0.1' value='100' />" +
-      "<label>Purchase price / unit (THB)</label><input data-ing='purchase_price' type='number' min='0' step='0.01' value='0' />" +
-      "<label>Notes</label><input data-ing='notes' placeholder='Optional' />" +
-      "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-ing-save>+ Add ingredient to database</button>" +
+      "<h3 style='margin-top:0'>" +
+      tPair("เพิ่มวัตถุดิบเข้าฐานข้อมูล", "Add ingredient to database") +
+      "</h3>" +
+      "<p style='color:rgba(10,10,10,.62);font-size:0.85rem;margin-top:0'>" +
+      tPair(
+        "ต่างจาก “+ เพิ่มบรรทัด” ในสูตรอาหาร — ใช้ปุ่มนี้เมื่อยังไม่มีวัตถุดิบใน dropdown / ฐานข้อมูล",
+        "Not the same as “+ add line” in a recipe. Use this when the ingredient is missing from the dropdown / database."
+      ) +
+      "</p>" +
+      "<label>" +
+      tPair("ชื่อวัตถุดิบ", "Ingredient name") +
+      "</label><input data-ing='name' required placeholder='" +
+      tPair("เช่น ใบกระเพรา", "e.g. Holy basil") +
+      "' />" +
+      "<label>" +
+      tPair("หน่วย", "Unit") +
+      "</label><select data-ing='unit'><option>g</option><option>kg</option><option>ml</option><option>l</option><option>pcs</option></select>" +
+      "<label>" +
+      tPair("Yield % (ใช้ได้จริงหลังเตรียม)", "Yield % (usable after prep)") +
+      "</label><input data-ing='yield_pct' type='number' min='1' max='100' step='0.1' value='100' />" +
+      "<label>" +
+      tPair("ราคาซื้อ / หน่วย (THB)", "Purchase price / unit (THB)") +
+      "</label><input data-ing='purchase_price' type='number' min='0' step='0.01' value='0' />" +
+      "<label>" +
+      tPair("หมายเหตุ", "Notes") +
+      "</label><input data-ing='notes' placeholder='" +
+      tPair("ไม่บังคับ", "Optional") +
+      "' />" +
+      "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-ing-save>" +
+      tPair("+ เพิ่มวัตถุดิบเข้าฐานข้อมูล", "+ Add ingredient to database") +
+      "</button>" +
       "<span data-ing-status style='margin-left:0.75rem;font-size:0.85rem;color:rgba(10,10,10,.62)'></span></div>";
 
     var anchor =
@@ -648,11 +1254,11 @@
       });
       var st = card.querySelector("[data-ing-status]");
       if (!body.name) {
-        st.textContent = "Name required";
+        st.textContent = tPair("กรุณากรอกชื่อวัตถุดิบ", "Name required");
         st.style.color = "#b91c1c";
         return;
       }
-      st.textContent = "Saving ingredient…";
+      st.textContent = tPair("กำลังบันทึกวัตถุดิบ…", "Saving ingredient…");
       st.style.color = "rgba(10,10,10,.62)";
       fetch("/api/resto/ingredients", {
         method: "POST",
@@ -666,16 +1272,16 @@
         })
         .then(function (res) {
           if (!res.ok) {
-            st.textContent = res.d.detail || "Save failed";
+            st.textContent = res.d.detail || tPair("บันทึกไม่สำเร็จ", "Save failed");
             st.style.color = "#b91c1c";
             return;
           }
           st.textContent =
-            "Added to database: " +
+            tPair("เพิ่มเข้าฐานข้อมูลแล้ว: ", "Added to database: ") +
             (res.d.name || body.name) +
             " (" +
             (res.d.id || "") +
-            ") — reload / reopen Ingredients to see it in dropdowns";
+            tPair(") — รีเฟรช/เปิดแท็บวัตถุดิบใหม่เพื่อดูใน dropdown", ") — reload / reopen Ingredients to see it in dropdowns");
           st.style.color = "#15803d";
         })
         .catch(function (err) {
@@ -750,35 +1356,29 @@
 
     btn.textContent = tPair("Present-campaign", "Present-campaign");
     var panel = document.getElementById("erp-demo-present-panel");
-    if (panel && panel.style.display !== "none") {
-      // keep content if open; rebuild labels lightly only when empty structure
-    }
     if (panel && !panel.querySelector("[data-present-run]")) {
       panel.innerHTML =
-        "<h3 style='margin-top:0'>" +
-        tPair("Present-campaign (สถานะแคมเปญสด)", "Present-campaign (live pulse)") +
-        "</h3>" +
-        "<p style='color:rgba(10,10,10,.62);font-size:0.85rem'>" +
-        tPair("ม็อคติดตามแคมเปญขณะกำลังรัน", "Mock live monitoring while a campaign is running.") +
-        "</p>" +
-        "<label>" +
-        tPair("ช่องทาง", "Focus channel") +
-        "</label>" +
+        "<h3 data-present-h3 style='margin-top:0'></h3>" +
+        "<p data-present-desc style='color:rgba(10,10,10,.62);font-size:0.85rem'></p>" +
+        "<label data-present-lbl-ch></label>" +
         "<select data-present-channel><option>facebook</option><option>line</option><option>instagram</option><option>tiktok</option></select>" +
-        "<label>" +
-        tPair("หมายเหตุ", "Note") +
-        "</label><textarea data-present-note rows='2' placeholder='" +
-        tPair("สัปดาห์นี้ควรจับตาอะไร?", "What should we watch this week?") +
-        "'></textarea>" +
-        "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-present-run>" +
-        tPair("รัน Present pulse", "Run present pulse") +
-        "</button></div>" +
+        "<label data-present-lbl-note></label><textarea data-present-note rows='2'></textarea>" +
+        "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-present-run></button></div>" +
         "<pre data-present-out style='white-space:pre-wrap;font-family:inherit;margin-top:1rem'></pre>";
-    } else if (panel && panel.querySelector("h3")) {
-      panel.querySelector("h3").textContent = tPair(
-        "Present-campaign (สถานะแคมเปญสด)",
-        "Present-campaign (live pulse)"
-      );
+    }
+    if (panel) {
+      var h3 = panel.querySelector("[data-present-h3]") || panel.querySelector("h3");
+      var desc = panel.querySelector("[data-present-desc]");
+      var lblCh = panel.querySelector("[data-present-lbl-ch]");
+      var lblNote = panel.querySelector("[data-present-lbl-note]");
+      var noteTa = panel.querySelector("[data-present-note]");
+      var runBtn = panel.querySelector("[data-present-run]");
+      if (h3) h3.textContent = tPair("Present-campaign (สถานะแคมเปญสด)", "Present-campaign (live pulse)");
+      if (desc) desc.textContent = tPair("ม็อคติดตามแคมเปญขณะกำลังรัน", "Mock live monitoring while a campaign is running.");
+      if (lblCh) lblCh.textContent = tPair("ช่องทาง", "Focus channel");
+      if (lblNote) lblNote.textContent = tPair("หมายเหตุ", "Note");
+      if (noteTa) noteTa.placeholder = tPair("สัปดาห์นี้ควรจับตาอะไร?", "What should we watch this week?");
+      if (runBtn) runBtn.textContent = tPair("รัน Present pulse", "Run present pulse");
     }
   }
 
@@ -1769,9 +2369,13 @@
             "</b></td></tr>" +
             ded
               .map(function (d) {
+                var dedLabel =
+                  getLang() === "en"
+                    ? d.name_en || mapString(d.name || d.code || "", true)
+                    : d.name || d.code;
                 return (
                   "<tr><td style='padding:0.25rem;color:rgba(10,10,10,.62)'>— " +
-                  (d.name || d.code) +
+                  dedLabel +
                   "</td><td style='text-align:right;padding:0.25rem;color:#f87171'>-" +
                   fmtMoney(d.amount) +
                   "</td></tr>"
@@ -1914,6 +2518,8 @@
     return location.pathname === "/procurement" || location.pathname === "/procurement/";
   }
 
+  var procSelectedBand = "petty";
+
   function enhanceProcurementHighValue(rebuild) {
     if (!isProcurementPage()) return;
     if (document.getElementById("erp-hv-proc") && !rebuild) return;
@@ -1929,15 +2535,36 @@
     box.style.cssText =
       "margin:16px;padding:16px;border:1px solid rgba(10,10,10,.14);border-radius:0;background:#ffffff;color:#0a0a0a;font-family:Manrope,system-ui,sans-serif";
     box.innerHTML =
-      "<h2 style='margin:0 0 8px;font-size:1.15rem'>จัดซื้อตามช่วงงบประมาณ</h2>" +
-      "<p style='margin:0 0 12px;color:rgba(10,10,10,.62);font-size:.9rem'><b style='color:#0a0a0a'>สแกนเอกสารเข้าระบบก่อนทุกกรณี</b> · ใบเสร็จ/ใบกำกับภาษี/เอกสารสำคัญ ส่งตัวจริงให้บัญชีตามหลังเพื่อยื่นภาษี · ≤10k เงินสดยืม · 10k–100k ราคาตลาด+≥3 ราย · &gt;100k บอร์ด/PO/สัญญา</p>" +
+      "<h2 style='margin:0 0 8px;font-size:1.15rem'>" +
+      tPair("จัดซื้อตามช่วงงบประมาณ", "Procurement by budget band") +
+      "</h2>" +
+      "<p style='margin:0 0 12px;color:rgba(10,10,10,.62);font-size:.9rem'><b style='color:#0a0a0a'>" +
+      tPair("สแกนเอกสารเข้าระบบก่อนทุกกรณี", "Scan documents into the system first for all cases") +
+      "</b> · " +
+      tPair(
+        "ใบเสร็จ/ใบกำกับภาษี/เอกสารสำคัญ ส่งตัวจริงให้บัญชีตามหลังเพื่อยื่นภาษี · ≤10k เงินสดยืม · 10k–100k ราคาตลาด+≥3 ราย · &gt;100k บอร์ด/PO/สัญญา",
+        "Send original receipts/tax invoices to accounting later for tax filing · ≤10k Petty cash · 10k–100k Market price + ≥3 quotes · &gt;100k Public board / PO / Contract"
+      ) +
+      "</p>" +
       "<div style='display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px'>" +
-      "<button type='button' data-band='petty' class='btn btn-primary'>A) ≤10,000 เงินสดยืม</button>" +
-      "<button type='button' data-band='mid' class='btn'>B) 10k–100k</button>" +
-      "<button type='button' data-band='high' class='btn'>C) &gt;100k</button>" +
-      "<button type='button' data-hv='refresh' class='btn'>รีเฟรช</button>" +
-      "<button type='button' data-hv='sendPhys' class='btn'>ส่งตัวจริง → บัญชี</button>" +
-      "<button type='button' data-hv='recvPhys' class='btn'>บัญชีรับตัวจริง</button>" +
+      "<button type='button' data-band='petty' class='btn btn-primary'>" +
+      tPair("A) ≤10,000 เงินสดยืม", "A) ≤10,000 Petty Cash") +
+      "</button>" +
+      "<button type='button' data-band='mid' class='btn'>" +
+      tPair("B) 10k–100k", "B) 10k–100k (Mid)") +
+      "</button>" +
+      "<button type='button' data-band='high' class='btn'>" +
+      tPair("C) &gt;100k", "C) &gt;100k (High)") +
+      "</button>" +
+      "<button type='button' data-hv='refresh' class='btn'>" +
+      tPair("รีเฟรช", "Refresh") +
+      "</button>" +
+      "<button type='button' data-hv='sendPhys' class='btn'>" +
+      tPair("ส่งตัวจริง → บัญชี", "Send Originals → Accounting") +
+      "</button>" +
+      "<button type='button' data-hv='recvPhys' class='btn'>" +
+      tPair("บัญชีรับตัวจริง", "Accounting Confirm Originals") +
+      "</button>" +
       "</div>" +
       "<div id='erp-hv-meta' style='font-size:.8rem;color:#64748b;margin-bottom:10px'></div>" +
       "<div id='erp-hv-actions' style='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px'></div>" +
@@ -1948,7 +2575,7 @@
     if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(box, anchor);
     else host.appendChild(box);
 
-    var band = "petty";
+    var band = procSelectedBand || "petty";
     var tenderId = null;
     var lastInvoiceId = null;
     var msg = box.querySelector("#erp-hv-msg");
@@ -1981,42 +2608,106 @@
       var html = "";
       if (band === "petty") {
         html =
-          "<button type='button' data-hv='scanPetty' class='btn btn-primary'>0) สแกน PR+TOR+ใบเสร็จ</button>" +
-          "<button type='button' data-hv='pettyBuy' class='btn btn-primary'>1–2) PR+TOR ซื้อเงินสด</button>" +
-          "<button type='button' data-hv='pettyClear' class='btn btn-primary'>3) ส่งบิลเคลียร์บัญชี</button>" +
-          "<button type='button' data-hv='pettyRecon' class='btn'>4) กระทบยอดสิ้นเดือน</button>" +
-          "<button type='button' data-hv='pettyRefill' class='btn'>เติมเงินสดยืม → 50,000</button>";
+          "<button type='button' data-hv='scanPetty' class='btn btn-primary'>" +
+          tPair("0) สแกน PR+TOR+ใบเสร็จ", "0) Scan PR + TOR + Receipt") +
+          "</button>" +
+          "<button type='button' data-hv='pettyBuy' class='btn btn-primary'>" +
+          tPair("1–2) PR+TOR ซื้อเงินสด", "1–2) PR + TOR Cash Purchase") +
+          "</button>" +
+          "<button type='button' data-hv='pettyClear' class='btn btn-primary'>" +
+          tPair("3) ส่งบิลเคลียร์บัญชี", "3) Submit Clearance to Accounting") +
+          "</button>" +
+          "<button type='button' data-hv='pettyRecon' class='btn'>" +
+          tPair("4) กระทบยอดสิ้นเดือน", "4) Month-End Reconcile") +
+          "</button>" +
+          "<button type='button' data-hv='pettyRefill' class='btn'>" +
+          tPair("เติมเงินสดยืม → 50,000", "Refill Petty Float → 50,000") +
+          "</button>";
       } else if (band === "mid") {
         html =
-          "<button type='button' data-hv='scanTender' class='btn btn-primary'>0) สแกน PR+TOR</button>" +
-          "<button type='button' data-hv='prMid' class='btn'>1) สร้าง PR+TOR (งบกลาง)</button>" +
-          "<button type='button' data-hv='market' class='btn btn-primary'>2) ค้นหาราคาตลาดออนไลน์</button>" +
-          "<button type='button' data-hv='invite' class='btn btn-primary'>3) เชิญ ≥3 ราย</button>" +
-          "<button type='button' data-hv='publish' class='btn'>3) เปิด bidding สาธารณะ (ถ้ามีเวลา)</button>" +
-          "<button type='button' data-hv='bid' class='btn'>เสนอราคา (บอร์ด)</button>" +
-          "<button type='button' data-hv='evaluate' class='btn btn-primary'>4) AI พิจารณา</button>" +
-          "<button type='button' data-hv='award' class='btn btn-primary'>ผู้จัดการอนุมัติ</button>" +
-          "<button type='button' data-hv='issue' class='btn btn-primary'>ออก PO</button>" +
-          "<button type='button' data-hv='recv' class='btn'>ตรวจรับ</button>" +
-          "<button type='button' data-hv='recvOk' class='btn'>ผู้จัดการอนุมัติรับ</button>" +
-          "<button type='button' data-hv='vinv' class='btn'>สแกนใบแจ้งหนี้/ใบกำกับ</button>" +
-          "<button type='button' data-hv='ap' class='btn'>ส่งบัญชี</button>";
+          "<button type='button' data-hv='scanTender' class='btn btn-primary'>" +
+          tPair("0) สแกน PR+TOR", "0) Scan PR + TOR") +
+          "</button>" +
+          "<button type='button' data-hv='prMid' class='btn'>" +
+          tPair("1) สร้าง PR+TOR (งบกลาง)", "1) Create PR + TOR (Mid)") +
+          "</button>" +
+          "<button type='button' data-hv='market' class='btn btn-primary'>" +
+          tPair("2) ค้นหาราคาตลาดออนไลน์", "2) Online Market Price Research") +
+          "</button>" +
+          "<button type='button' data-hv='invite' class='btn btn-primary'>" +
+          tPair("3) เชิญ ≥3 ราย", "3) Invite ≥3 Vendors") +
+          "</button>" +
+          "<button type='button' data-hv='publish' class='btn'>" +
+          tPair("3) เปิด bidding สาธารณะ (ถ้ามีเวลา)", "3) Open Public Bidding (Optional)") +
+          "</button>" +
+          "<button type='button' data-hv='bid' class='btn'>" +
+          tPair("เสนอราคา (บอร์ด)", "Submit Bid (Board)") +
+          "</button>" +
+          "<button type='button' data-hv='evaluate' class='btn btn-primary'>" +
+          tPair("4) AI พิจารณา", "4) AI Evaluate") +
+          "</button>" +
+          "<button type='button' data-hv='award' class='btn btn-primary'>" +
+          tPair("ผู้จัดการอนุมัติ", "Manager Approve") +
+          "</button>" +
+          "<button type='button' data-hv='issue' class='btn btn-primary'>" +
+          tPair("ออก PO", "Issue PO") +
+          "</button>" +
+          "<button type='button' data-hv='recv' class='btn'>" +
+          tPair("ตรวจรับ", "Accept Delivery") +
+          "</button>" +
+          "<button type='button' data-hv='recvOk' class='btn'>" +
+          tPair("ผู้จัดการอนุมัติรับ", "Manager Approve Receipt") +
+          "</button>" +
+          "<button type='button' data-hv='vinv' class='btn'>" +
+          tPair("สแกนใบแจ้งหนี้/ใบกำกับ", "Scan Vendor Invoice / Tax Inv") +
+          "</button>" +
+          "<button type='button' data-hv='ap' class='btn'>" +
+          tPair("ส่งบัญชี", "Post to Accounting (AP)") +
+          "</button>";
       } else {
         html =
-          "<button type='button' data-hv='scanTender' class='btn btn-primary'>0) สแกน PR+TOR</button>" +
-          "<button type='button' data-hv='register' class='btn'>0) ลงทะเบียนผู้ขาย</button>" +
-          "<button type='button' data-hv='pr' class='btn'>1) สร้าง PR + TOR</button>" +
-          "<button type='button' data-hv='invite' class='btn'>2) เชิญเสนอราคา</button>" +
-          "<button type='button' data-hv='publish' class='btn'>3) ประกาศบอร์ด</button>" +
-          "<button type='button' data-hv='bid' class='btn'>เสนอราคา (บอร์ด)</button>" +
-          "<button type='button' data-hv='evaluate' class='btn btn-primary'>4) AI พิจารณา</button>" +
-          "<button type='button' data-hv='award' class='btn btn-primary'>4) ผู้จัดการอนุมัติผู้ชนะ</button>" +
-          "<button type='button' data-hv='issue' class='btn btn-primary'>5) ออก PO/สัญญา</button>" +
-          "<button type='button' data-hv='doc' class='btn'>5) อนุมัติสัญญา (≥1ล.)</button>" +
-          "<button type='button' data-hv='recv' class='btn'>6) เจ้าหน้าที่ตรวจรับ</button>" +
-          "<button type='button' data-hv='recvOk' class='btn btn-primary'>6) ผู้จัดการอนุมัติรับ</button>" +
-          "<button type='button' data-hv='vinv' class='btn'>8) สแกนใบแจ้งหนี้/ใบกำกับ</button>" +
-          "<button type='button' data-hv='ap' class='btn btn-primary'>8) ตรวจแล้วส่งบัญชี</button>";
+          "<button type='button' data-hv='scanTender' class='btn btn-primary'>" +
+          tPair("0) สแกน PR+TOR", "0) Scan PR + TOR") +
+          "</button>" +
+          "<button type='button' data-hv='register' class='btn'>" +
+          tPair("0) ลงทะเบียนผู้ขาย", "0) Register Vendor") +
+          "</button>" +
+          "<button type='button' data-hv='pr' class='btn'>" +
+          tPair("1) สร้าง PR + TOR", "1) Create PR + TOR") +
+          "</button>" +
+          "<button type='button' data-hv='invite' class='btn'>" +
+          tPair("2) เชิญเสนอราคา", "2) Invite Quotes") +
+          "</button>" +
+          "<button type='button' data-hv='publish' class='btn'>" +
+          tPair("3) ประกาศบอร์ด", "3) Publish to Board") +
+          "</button>" +
+          "<button type='button' data-hv='bid' class='btn'>" +
+          tPair("เสนอราคา (บอร์ด)", "Submit Bid (Board)") +
+          "</button>" +
+          "<button type='button' data-hv='evaluate' class='btn btn-primary'>" +
+          tPair("4) AI พิจารณา", "4) AI Evaluate") +
+          "</button>" +
+          "<button type='button' data-hv='award' class='btn btn-primary'>" +
+          tPair("4) ผู้จัดการอนุมัติผู้ชนะ", "4) Manager Approve Winner") +
+          "</button>" +
+          "<button type='button' data-hv='issue' class='btn btn-primary'>" +
+          tPair("5) ออก PO/สัญญา", "5) Issue PO / Contract") +
+          "</button>" +
+          "<button type='button' data-hv='doc' class='btn'>" +
+          tPair("5) อนุมัติสัญญา (≥1ล.)", "5) Approve Contract (≥1M)") +
+          "</button>" +
+          "<button type='button' data-hv='recv' class='btn'>" +
+          tPair("6) เจ้าหน้าที่ตรวจรับ", "6) Officer Receive Goods") +
+          "</button>" +
+          "<button type='button' data-hv='recvOk' class='btn btn-primary'>" +
+          tPair("6) ผู้จัดการอนุมัติรับ", "6) Manager Approve Receipt") +
+          "</button>" +
+          "<button type='button' data-hv='vinv' class='btn'>" +
+          tPair("8) สแกนใบแจ้งหนี้/ใบกำกับ", "8) Scan Vendor Invoice / Tax Inv") +
+          "</button>" +
+          "<button type='button' data-hv='ap' class='btn btn-primary'>" +
+          tPair("8) ตรวจแล้วส่งบัญชี", "8) Verify & Post to AP") +
+          "</button>";
       }
       actions.innerHTML = html;
       box.querySelectorAll("[data-band]").forEach(function (b) {
@@ -2060,6 +2751,10 @@
         if (t) tenderId = t.id;
         else if (band !== "petty") tenderId = null;
         var c = (stats.counts || {});
+        var policyText =
+          getLang() === "en"
+            ? m.scan_policy_en || "Scan-first policy for all cases"
+            : m.scan_policy_th || "สแกนก่อนทุกกรณี";
         meta.textContent =
           "mock≥" +
           (stats.mock_set_size || 50) +
@@ -2072,14 +2767,19 @@
           " · scans " +
           (c.seed_document_scans || 0) +
           " · " +
-          (m.scan_policy_th || "สแกนก่อนทุกกรณี") +
-          " · รอส่งตัวจริง " +
+          policyText +
+          " · " +
+          tPair("รอส่งตัวจริง ", "pending originals ") +
           (docs.pending_physical_send || 0) +
-          " · แท็บ: " +
+          " · " +
+          tPair("แท็บ: ", "tab: ") +
           band +
           (tenderId ? " · tender: " + tenderId : "") +
           (band === "petty"
-            ? " · คงเหลือ " + Number(petty.balance_thb || 0).toLocaleString() + " THB"
+            ? " · " +
+              tPair("คงเหลือ ", "balance ") +
+              Number(petty.balance_thb || 0).toLocaleString() +
+              " THB"
             : "");
         show({
           band: band,
@@ -2108,27 +2808,33 @@
       var bandBtn = ev.target.closest("[data-band]");
       if (bandBtn) {
         band = bandBtn.getAttribute("data-band");
+        procSelectedBand = band;
         tenderId = null;
         renderActions();
-        setMsg("สลับแท็บ: " + band);
+        setMsg(tPair("สลับแท็บ: ", "Switched tab: ") + band);
         refresh().catch(function (e) {
-          setMsg("ผิดพลาด: " + (e.message || e));
+          setMsg(tPair("ผิดพลาด: ", "Error: ") + (e.message || e));
         });
         return;
       }
       var btn = ev.target.closest("[data-hv]");
       if (!btn) return;
       var act = btn.getAttribute("data-hv");
-      setMsg("กำลังทำ: " + act + "…");
+      setMsg(tPair("กำลังทำ: ", "Running: ") + act + "…");
       var p = Promise.resolve();
       if (act === "refresh")
         p = refresh().then(function () {
-          setMsg("อัปเดตแล้ว");
+          setMsg(tPair("อัปเดตแล้ว", "Refreshed"));
         });
       else if (act === "scanPetty") {
         var caseId =
-          prompt("รหัสรายการเงินสด (เช่น petty-101) หรือเว้นว่างให้สร้างใหม่ตอนซื้อ", "petty-101") ||
-          "petty-101";
+          prompt(
+            tPair(
+              "รหัสรายการเงินสด (เช่น petty-101) หรือเว้นว่างให้สร้างใหม่ตอนซื้อ",
+              "Petty cash case ID (e.g. petty-101)"
+            ),
+            "petty-101"
+          ) || "petty-101";
         p = Promise.all(
           ["pr", "tor", "receipt"].map(function (dt) {
             return j("/api/procurement/documents/scan", {
@@ -2143,11 +2849,15 @@
             });
           })
         ).then(function () {
-          setMsg("สแกน PR+TOR+ใบเสร็จของ " + caseId + " เข้าระบบแล้ว");
+          setMsg(
+            tPair("สแกน PR+TOR+ใบเสร็จของ ", "Scanned PR + TOR + receipt for ") +
+              caseId +
+              tPair(" เข้าระบบแล้ว", " into system")
+          );
           return refresh();
         });
       } else if (act === "scanTender") {
-        if (!tenderId) return setMsg("ยังไม่มี tender");
+        if (!tenderId) return setMsg(tPair("ยังไม่มี tender", "No tender selected"));
         p = Promise.all(
           ["pr", "tor"].map(function (dt) {
             return j("/api/procurement/documents/scan", {
@@ -2162,52 +2872,85 @@
             });
           })
         ).then(function () {
-          setMsg("สแกน PR+TOR ของ " + tenderId + " เข้าระบบแล้ว");
+          setMsg(
+            tPair("สแกน PR+TOR ของ ", "Scanned PR + TOR for ") +
+              tenderId +
+              tPair(" เข้าระบบแล้ว", " into system")
+          );
           return refresh();
         });
       } else if (act === "sendPhys") {
         p = j("/api/procurement/documents").then(function (docs) {
           var pending = docs.pending_physical_items || [];
-          if (!pending.length) throw new Error("ไม่มีเอกสารรอส่งตัวจริง");
+          if (!pending.length)
+            throw new Error(tPair("ไม่มีเอกสารรอส่งตัวจริง", "No documents pending physical delivery"));
           return j(
             "/api/procurement/documents/" + encodeURIComponent(pending[0].id) + "/send-original",
-            { method: "POST", body: { note: "ส่งตัวจริงตามหลังเพื่อยื่นภาษี" } }
+            {
+              method: "POST",
+              body: {
+                note: tPair(
+                  "ส่งตัวจริงตามหลังเพื่อยื่นภาษี",
+                  "Original sent later for tax filing"
+                ),
+              },
+            }
           ).then(function (d) {
-            setMsg("ส่งตัวจริง " + d.doc_type_th + " (" + d.filename + ") ให้บัญชีแล้ว");
+            setMsg(
+              tPair("ส่งตัวจริง ", "Sent original ") +
+                (getLang() === "en" ? mapString(d.doc_type_th || d.doc_type, true) : d.doc_type_th) +
+                " (" +
+                d.filename +
+                tPair(") ให้บัญชีแล้ว", ") to accounting")
+            );
             return refresh();
           });
         });
       } else if (act === "recvPhys") {
         p = j("/api/procurement/documents").then(function (docs) {
           var transit = docs.in_transit_items || [];
-          if (!transit.length) throw new Error("ไม่มีเอกสารระหว่างส่ง");
+          if (!transit.length)
+            throw new Error(tPair("ไม่มีเอกสารระหว่างส่ง", "No documents in transit"));
           return j(
             "/api/procurement/documents/" +
               encodeURIComponent(transit[0].id) +
               "/receive-original",
             { method: "POST", body: { received_by: "accounting" } }
           ).then(function (d) {
-            setMsg("บัญชีรับตัวจริง " + d.doc_type_th + " แล้ว");
+            setMsg(
+              tPair("บัญชีรับตัวจริง ", "Accounting received original ") +
+                (getLang() === "en" ? mapString(d.doc_type_th || d.doc_type, true) : d.doc_type_th) +
+                tPair(" แล้ว", "")
+            );
             return refresh();
           });
         });
       } else if (act === "pettyBuy") {
-        var title = prompt("เรื่อง PR + TOR (ซื้อเงินสด)", "ซื้อวัสดุสิ้นเปลืองด่วน");
-        if (!title) return setMsg("ยกเลิก");
-        var amt = prompt("จำนวนเงิน (ไม่เกิน 10,000)", "4500");
-        if (!amt) return setMsg("ยกเลิก");
+        var title = prompt(
+          tPair("เรื่อง PR + TOR (ซื้อเงินสด)", "PR + TOR Title (Petty Cash Purchase)"),
+          tPair("ซื้อวัสดุสิ้นเปลืองด่วน", "Urgent office consumables")
+        );
+        if (!title) return setMsg(tPair("ยกเลิก", "Cancelled"));
+        var amt = prompt(tPair("จำนวนเงิน (ไม่เกิน 10,000)", "Amount (max 10,000 THB)"), "4500");
+        if (!amt) return setMsg(tPair("ยกเลิก", "Cancelled"));
         p = j("/api/procurement/petty-cash/purchase", {
           method: "POST",
           body: {
             title: title,
-            tor_summary: title + " ตาม TOR หน่วยงาน",
+            tor_summary: title + tPair(" ตาม TOR หน่วยงาน", " per department TOR"),
             amount: Number(amt),
             department: "Admin",
-            vendor_name: "ร้านค้าเงินสด",
+            vendor_name: tPair("ร้านค้าเงินสด", "Cash Vendor"),
             receipt_no: "RC-" + Date.now().toString().slice(-6),
           },
         }).then(function (d) {
-          setMsg("ซื้อเงินสดแล้ว " + d.id + " / " + d.amount + " THB — คงเหลือรอเคลียร์");
+          setMsg(
+            tPair("ซื้อเงินสดแล้ว ", "Petty cash purchased ") +
+              d.id +
+              " / " +
+              d.amount +
+              tPair(" THB — คงเหลือรอเคลียร์", " THB — pending clearance")
+          );
           return refresh();
         });
       } else if (act === "pettyClear") {
@@ -2215,7 +2958,13 @@
           method: "POST",
           body: {},
         }).then(function (d) {
-          setMsg("ส่งบัญชีเคลียร์ยอดยืม " + d.amount + " THB (" + d.accounting_ref + ")");
+          setMsg(
+            tPair("ส่งบัญชีเคลียร์ยอดยืม ", "Submitted clearance to accounting: ") +
+              d.amount +
+              " THB (" +
+              d.accounting_ref +
+              ")"
+          );
           return refresh();
         });
       } else if (act === "pettyRecon") {
@@ -2224,11 +2973,18 @@
           body: { month: new Date().toISOString().slice(0, 7) },
         }).then(function (d) {
           setMsg(
-            (d.balanced ? "กระทบยอดครบ: " : "ยอดคลาดเคลื่อน: ") +
-              d.note_th +
-              " (ใช้ไป " +
+            (d.balanced
+              ? tPair("กระทบยอดครบ: ", "Reconciled: ")
+              : tPair("ยอดคลาดเคลื่อน: ", "Variance detected: ")) +
+              (getLang() === "en"
+                ? d.balanced
+                  ? "Month-end petty cash reconciled"
+                  : "Pending clearance or variance — check receipts"
+                : d.note_th) +
+              " (" +
+              tPair("ใช้ไป ", "spent ") +
               d.spent_thb +
-              ")"
+              " THB)"
           );
           return refresh();
         });
@@ -2237,12 +2993,19 @@
           method: "POST",
           body: { float_thb: 50000 },
         }).then(function (d) {
-          setMsg("เติมเงินสดยืมแล้ว คงเหลือ " + d.after_thb + " THB");
+          setMsg(
+            tPair("เติมเงินสดยืมแล้ว คงเหลือ ", "Petty cash refilled — balance ") +
+              d.after_thb +
+              " THB"
+          );
           return refresh();
         });
       } else if (act === "prMid") {
-        var titleM = prompt("เรื่อง PR + TOR (งบกลาง)", "จัดซื้อวัสดุช่วงงบกลาง");
-        if (!titleM) return setMsg("ยกเลิก");
+        var titleM = prompt(
+          tPair("เรื่อง PR + TOR (งบกลาง)", "PR + TOR Title (Mid Budget)"),
+          tPair("จัดซื้อวัสดุช่วงงบกลาง", "Mid-budget supplies procurement")
+        );
+        if (!titleM) return setMsg(tPair("ยกเลิก", "Cancelled"));
         p = j("/api/procurement/pr", {
           method: "POST",
           body: {
@@ -2251,13 +3014,17 @@
             qty: 20,
             kind: "goods",
             create_tender: true,
-            tor_summary: titleM + " ตามสเปกหน่วยงาน",
-            tor_text: "คุณภาพมาตรฐาน\nส่งมอบ 7 วัน",
+            tor_summary: titleM + tPair(" ตามสเปกหน่วยงาน", " per department spec"),
+            tor_text: tPair("คุณภาพมาตรฐาน\nส่งมอบ 7 วัน", "Standard quality\nDelivery within 7 days"),
             department: "Admin",
           },
         }).then(function (d) {
           if (d.tender_id) tenderId = d.tender_id;
-          setMsg("สร้าง PR " + d.id + (d.tender_id ? " + tender " + d.tender_id : ""));
+          setMsg(
+            tPair("สร้าง PR ", "Created PR ") +
+              d.id +
+              (d.tender_id ? " + tender " + d.tender_id : "")
+          );
           return refresh();
         });
       } else if (act === "market") {
@@ -2266,7 +3033,7 @@
           body: {},
         }).then(function (d) {
           setMsg(
-            "ราคากลางออนไลน์ " +
+            tPair("ราคากลางออนไลน์ ", "Online market median ") +
               Number(d.market_median || 0).toLocaleString() +
               " THB (min " +
               d.market_min +
@@ -2277,18 +3044,21 @@
           return refresh();
         });
       } else if (act === "register") {
-        var name = prompt("ชื่อผู้ประกอบการ", "Demo Vendor Co., Ltd.");
-        if (!name) return setMsg("ยกเลิก");
+        var name = prompt(tPair("ชื่อผู้ประกอบการ", "Vendor Name"), "Demo Vendor Co., Ltd.");
+        if (!name) return setMsg(tPair("ยกเลิก", "Cancelled"));
         p = j("/api/procurement/vendors", {
           method: "POST",
           body: { name: name, tax_id: "0105559999999", email: "v@demo.local", categories: ["goods"] },
         }).then(function (d) {
-          setMsg("ลงทะเบียนแล้ว: " + d.id);
+          setMsg(tPair("ลงทะเบียนแล้ว: ", "Registered vendor: ") + d.id);
           return refresh();
         });
       } else if (act === "pr") {
-        var titleH = prompt("เรื่อง PR + TOR", "จัดซื้ออุปกรณ์คลัง (งบสูง)");
-        if (!titleH) return setMsg("ยกเลิก");
+        var titleH = prompt(
+          tPair("เรื่อง PR + TOR", "PR + TOR Title"),
+          tPair("จัดซื้ออุปกรณ์คลัง (งบสูง)", "Warehouse equipment procurement (High)")
+        );
+        if (!titleH) return setMsg(tPair("ยกเลิก", "Cancelled"));
         p = j("/api/procurement/pr", {
           method: "POST",
           body: {
@@ -2297,13 +3067,20 @@
             qty: 100,
             kind: "goods",
             create_tender: true,
-            tor_summary: titleH + " ตามสเปกหน่วยงาน",
-            tor_text: "รับประกัน 12 เดือน\nส่งมอบ 14 วัน\nมีเอกสารรับรองคุณภาพ",
+            tor_summary: titleH + tPair(" ตามสเปกหน่วยงาน", " per department spec"),
+            tor_text: tPair(
+              "รับประกัน 12 เดือน\nส่งมอบ 14 วัน\nมีเอกสารรับรองคุณภาพ",
+              "12-month warranty\n14-day delivery\nQuality certification required"
+            ),
             department: "Operations",
           },
         }).then(function (d) {
           if (d.tender_id) tenderId = d.tender_id;
-          setMsg("สร้าง PR " + d.id + (d.tender_id ? " + tender " + d.tender_id : ""));
+          setMsg(
+            tPair("สร้าง PR ", "Created PR ") +
+              d.id +
+              (d.tender_id ? " + tender " + d.tender_id : "")
+          );
           return refresh();
         });
       } else if (act === "invite") {
@@ -2318,7 +3095,7 @@
             });
           })
           .then(function () {
-            setMsg("เชิญผู้ขายอย่างน้อย 3 รายแล้ว");
+            setMsg(tPair("เชิญผู้ขายอย่างน้อย 3 รายแล้ว", "Invited ≥3 registered vendors"));
             return refresh();
           });
       } else if (act === "publish") {
@@ -2329,7 +3106,7 @@
             closes_at: new Date(Date.now() + 86400000 * 7).toISOString(),
           },
         }).then(function () {
-          setMsg("ประกาศบนบอร์ดสาธารณะแล้ว");
+          setMsg(tPair("ประกาศบนบอร์ดสาธารณะแล้ว", "Published on public tender board"));
           return refresh();
         });
       } else if (act === "bid") {
@@ -2344,12 +3121,12 @@
                 amount: band === "mid" ? 37500 : 168000,
                 tor_compliant: true,
                 channel: "board",
-                notes: "เสนอผ่านบอร์ดสาธารณะ",
+                notes: tPair("เสนอผ่านบอร์ดสาธารณะ", "Submitted via public board"),
               },
             });
           })
           .then(function () {
-            setMsg("รับใบเสนอราคาจากบอร์ดแล้ว");
+            setMsg(tPair("รับใบเสนอราคาจากบอร์ดแล้ว", "Public board bid recorded"));
             return refresh();
           });
       } else if (act === "evaluate") {
@@ -2357,7 +3134,11 @@
           method: "POST",
           body: {},
         }).then(function (d) {
-          setMsg(d.rationale_th || "AI ประเมินแล้ว");
+          setMsg(
+            getLang() === "en"
+              ? "AI evaluation complete — recommended TOR-compliant lowest bid"
+              : d.rationale_th || "AI ประเมินแล้ว"
+          );
           return refresh();
         });
       } else if (act === "award") {
@@ -2365,7 +3146,7 @@
           method: "POST",
           body: { approve: true, manager: "procurement_manager" },
         }).then(function () {
-          setMsg("ผู้จัดการอนุมัติผู้ชนะแล้ว");
+          setMsg(tPair("ผู้จัดการอนุมัติผู้ชนะแล้ว", "Manager approved winning bid"));
           return refresh();
         });
       } else if (act === "issue") {
@@ -2374,7 +3155,13 @@
           body: {},
         }).then(function (d) {
           var doc = d.document || {};
-          setMsg("ออกเอกสาร: " + (doc.type || "") + " " + (doc.number || "") + " — " + (doc.note_th || ""));
+          setMsg(
+            tPair("ออกเอกสาร: ", "Issued document: ") +
+              (doc.type || "").toUpperCase() +
+              " " +
+              (doc.number || "") +
+              (getLang() === "th" && doc.note_th ? " — " + doc.note_th : "")
+          );
           return refresh();
         });
       } else if (act === "doc") {
@@ -2382,15 +3169,20 @@
           method: "POST",
           body: { approve: true },
         }).then(function () {
-          setMsg("ผู้จัดการอนุมัติสัญญาแล้ว");
+          setMsg(tPair("ผู้จัดการอนุมัติสัญญาแล้ว", "Manager approved contract"));
           return refresh();
         });
       } else if (act === "recv") {
         p = j("/api/procurement/tenders/" + encodeURIComponent(tenderId) + "/delivery", {
           method: "POST",
-          body: { officer: "receiving_officer", note: "ตรวจรับตาม TOR" },
+          body: { officer: "receiving_officer", note: tPair("ตรวจรับตาม TOR", "Inspected per TOR") },
         }).then(function () {
-          setMsg("เจ้าหน้าที่กดรับแล้ว รอผู้จัดการ");
+          setMsg(
+            tPair(
+              "เจ้าหน้าที่กดรับแล้ว รอผู้จัดการ",
+              "Officer accepted delivery — awaiting manager approval"
+            )
+          );
           return refresh();
         });
       } else if (act === "recvOk") {
@@ -2398,7 +3190,12 @@
           method: "POST",
           body: { approve: true, manager: "procurement_manager" },
         }).then(function () {
-          setMsg("ผู้จัดการอนุมัติรับ — สต็อก/แจ้งบัญชีอัปเดตแล้ว");
+          setMsg(
+            tPair(
+              "ผู้จัดการอนุมัติรับ — สต็อก/แจ้งบัญชีอัปเดตแล้ว",
+              "Manager approved receipt — stock & accounting updated"
+            )
+          );
           return refresh();
         });
       } else if (act === "vinv") {
@@ -2407,26 +3204,26 @@
           body: {},
         }).then(function (d) {
           lastInvoiceId = d.id;
-          setMsg("รับใบแจ้งหนี้ " + d.number);
+          setMsg(tPair("รับใบแจ้งหนี้ ", "Recorded vendor invoice ") + d.number);
           return refresh();
         });
       } else if (act === "ap") {
-        if (!lastInvoiceId) return setMsg("ยังไม่มีใบแจ้งหนี้");
+        if (!lastInvoiceId) return setMsg(tPair("ยังไม่มีใบแจ้งหนี้", "No vendor invoice yet"));
         p = j("/api/procurement/vendor-invoices/" + encodeURIComponent(lastInvoiceId) + "/verify", {
           method: "POST",
           body: { approve: true },
         }).then(function (d) {
-          setMsg("ส่งบัญชีตั้งเจ้าหนี้แล้ว: " + (d.ap_ref || ""));
+          setMsg(tPair("ส่งบัญชีตั้งเจ้าหนี้แล้ว: ", "Posted to AP: ") + (d.ap_ref || ""));
           return refresh();
         });
       }
       p.catch(function (e) {
-        setMsg("ผิดพลาด: " + (e.message || e));
+        setMsg(tPair("ผิดพลาด: ", "Error: ") + (e.message || e));
       });
     });
 
     refresh().catch(function (e) {
-      setMsg("โหลดไม่สำเร็จ: " + (e.message || e));
+      setMsg(tPair("โหลดไม่สำเร็จ: ", "Load failed: ") + (e.message || e));
     });
   }
 
@@ -2437,35 +3234,26 @@
       var lang = getLang();
       var toEn = lang === "en";
       var langChanged = lastAppliedLang !== lang;
+      var doRebuild = !!(force || langChanged);
       document.documentElement.lang = lang;
       injectLangToggle();
       injectHome();
-      // Full-tree translate only on lang change or forced navigation refresh.
-      if (force || langChanged) {
-        translateTree(document.body, toEn, false);
-        lastAppliedLang = lang;
-      } else {
-        // Light pass: only unmarked text nodes (new SPA mounts).
-        translateTree(document.body, toEn, true);
-      }
       hideJsonPayloadFields();
       enhanceStockManualHint();
       enhanceCfoDropdowns();
-      // Rebuild injected forms only when language changes (avoid Mutation loops).
-      if (force || langChanged) {
-        enhanceDocumentsManual(true);
-        enhanceAddIngredientToDb();
-        enhancePresentCampaign(true);
-        enhanceFinanceJournal(true);
-        enhanceHrPayroll(true);
-        enhanceProcurementHighValue(true);
+      // Build/update injected panels BEFORE translating DOM so injected text is always in sync.
+      enhanceDocumentsManual(doRebuild);
+      enhanceAddIngredientToDb(doRebuild);
+      enhancePresentCampaign(doRebuild);
+      enhanceFinanceJournal(doRebuild);
+      enhanceHrPayroll(doRebuild);
+      enhanceProcurementHighValue(doRebuild);
+      // Full-tree translate on lang change or forced navigation refresh; light pass otherwise.
+      if (doRebuild) {
+        translateTree(document.body, toEn, false);
+        lastAppliedLang = lang;
       } else {
-        enhanceDocumentsManual(false);
-        enhanceAddIngredientToDb();
-        enhancePresentCampaign(false);
-        enhanceFinanceJournal(false);
-        enhanceHrPayroll(false);
-        enhanceProcurementHighValue(false);
+        translateTree(document.body, toEn, true);
       }
     } finally {
       applyingLang = false;
@@ -2477,21 +3265,46 @@
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(function () {
       applyLanguage(false);
-    }, 250);
+    }, 180);
   }
+
+  function onRouteChange() {
+    setTimeout(function () {
+      applyLanguage(true);
+    }, 50);
+    setTimeout(function () {
+      applyLanguage(true);
+    }, 350);
+  }
+
+  // Hook React Router navigation (pushState / replaceState do not fire popstate).
+  (function hookHistoryNavigation() {
+    if (window.history && !window.history.__erpLangHooked) {
+      ["pushState", "replaceState"].forEach(function (fn) {
+        var orig = window.history[fn];
+        if (typeof orig === "function") {
+          window.history[fn] = function () {
+            var res = orig.apply(this, arguments);
+            onRouteChange();
+            return res;
+          };
+        }
+      });
+      window.history.__erpLangHooked = true;
+    }
+  })();
 
   var obs = new MutationObserver(function () {
     if (applyingLang) return;
     scheduleApply();
   });
   obs.observe(document.documentElement, { childList: true, subtree: true });
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () {
-    applyLanguage(true);
-  });
-  else applyLanguage(true);
-  window.addEventListener("popstate", function () {
-    setTimeout(function () {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
       applyLanguage(true);
-    }, 80);
-  });
+    });
+  } else {
+    applyLanguage(true);
+  }
+  window.addEventListener("popstate", onRouteChange);
 })();

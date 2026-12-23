@@ -672,12 +672,15 @@ def finance_payroll_template(_: dict[str, Any] = Depends(current_user)) -> dict[
 
 
 @app.get("/api/finance/demo/production-flow")
-def finance_demo_flow(_: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+def finance_demo_flow(
+    request: Request, _: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    is_en = (request.headers.get("x-erp-lang") or "").lower().startswith("en")
     return {
         "steps": [
-            {"name": "ขาย", "status": "ok"},
-            {"name": "รับเงิน", "status": "ok"},
-            {"name": "ลงบัญชี", "status": "ok"},
+            {"name": "Sale" if is_en else "ขาย", "status": "ok"},
+            {"name": "Collect Payment" if is_en else "รับเงิน", "status": "ok"},
+            {"name": "Post to GL" if is_en else "ลงบัญชี", "status": "ok"},
         ],
         "demo": True,
     }
@@ -1294,7 +1297,16 @@ async def resto_handle(
     request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     body = await request.json()
-    return {"ok": True, "draft": "ขอบคุณสำหรับความคิดเห็น (ข้อความจำลอง)", "input": body}
+    is_en = (request.headers.get("x-erp-lang") or "").lower().startswith("en")
+    return {
+        "ok": True,
+        "draft": (
+            "Thank you for your feedback (simulated draft)."
+            if is_en
+            else "ขอบคุณสำหรับความคิดเห็น (ข้อความจำลอง)"
+        ),
+        "input": body,
+    }
 
 
 @app.get("/api/resto/menus")
@@ -1521,8 +1533,13 @@ async def accounting_preview(
     except Exception:
         body = {}
     payload = body.get("payload") if isinstance(body, dict) else None
+    lang = (request.headers.get("x-erp-lang") or "th").lower()
     try:
-        html = ac_docs.render_preview_html(template_id, payload if isinstance(payload, dict) else None)
+        html = ac_docs.render_preview_html(
+            template_id,
+            payload if isinstance(payload, dict) else None,
+            lang=lang,
+        )
     except KeyError:
         raise HTTPException(status_code=404, detail="template_not_found") from None
     return HTMLResponse(content=html)
@@ -1534,8 +1551,9 @@ async def accounting_bot_chat(
 ) -> dict[str, Any]:
     body = await request.json()
     message = str((body or {}).get("message") or "")
+    lang = (request.headers.get("x-erp-lang") or "th").lower()
     try:
-        return ac_docs.bot_chat(template_id, message)
+        return ac_docs.bot_chat(template_id, message, lang=lang)
     except KeyError:
         raise HTTPException(status_code=404, detail="template_not_found") from None
 
@@ -1557,20 +1575,25 @@ async def accounting_issue_document(
 
 
 @app.get("/api/accounting-docs/documents/{doc_id}/html")
-def accounting_doc_html(doc_id: str, _: dict[str, Any] = Depends(current_user)) -> HTMLResponse:
+def accounting_doc_html(
+    doc_id: str, request: Request, _: dict[str, Any] = Depends(current_user)
+) -> HTMLResponse:
     docs = ac_docs.list_documents()["items"]
     doc = next((d for d in docs if d["id"] == doc_id), None)
     if not doc:
         raise HTTPException(status_code=404, detail="document_not_found")
     tpl_id = doc.get("template_id") or ac_docs.list_templates(doc.get("doc_type"))["items"][0]["id"]
-    html = ac_docs.render_preview_html(tpl_id, doc.get("payload"))
+    lang = (request.headers.get("x-erp-lang") or "th").lower()
+    html = ac_docs.render_preview_html(tpl_id, doc.get("payload"), lang=lang)
     return HTMLResponse(content=html)
 
 
 @app.get("/api/accounting-docs/documents/{doc_id}/pdf")
-def accounting_doc_pdf(doc_id: str, _: dict[str, Any] = Depends(current_user)) -> HTMLResponse:
+def accounting_doc_pdf(
+    doc_id: str, request: Request, _: dict[str, Any] = Depends(current_user)
+) -> HTMLResponse:
     # Demo: return printable HTML (browser can Save as PDF).
-    return accounting_doc_html(doc_id, _)
+    return accounting_doc_html(doc_id, request, _)
 
 
 @app.get("/api/finance/invoices")
