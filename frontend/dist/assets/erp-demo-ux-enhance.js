@@ -735,6 +735,27 @@
           }
         });
 
+      // Localize known Thai default values in controlled inputs (e.g. Guest Reply "ลูกค้า").
+      root.querySelectorAll("input:not([type]), input[type='text']").forEach(function (inp) {
+        if (inp.closest && inp.closest("#erp-demo-lang-toggle")) return;
+        if (document.activeElement === inp) return;
+        var setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value"
+        );
+        var setVal = setter && setter.set;
+        if (toEn && inp.value === "ลูกค้า") {
+          inp.__erpDefaultVal = "ลูกค้า";
+          if (setVal) setVal.call(inp, "Customer");
+          else inp.value = "Customer";
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        } else if (!toEn && inp.__erpDefaultVal === "ลูกค้า" && inp.value === "Customer") {
+          if (setVal) setVal.call(inp, "ลูกค้า");
+          else inp.value = "ลูกค้า";
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      });
+
       // Also translate same-origin preview iframes (e.g. Accounting Docs HTML preview).
       root.querySelectorAll("iframe").forEach(function (fr) {
         try {
@@ -1291,11 +1312,51 @@
     });
   }
 
-    function enhancePresentCampaign(rebuild) {
-    if (!/\/marketing/.test(location.pathname)) return;
+  function enhancePresentCampaign(rebuild) {
+    var path = (location.pathname || "").replace(/\/+$/, "") || "/";
+    if (path !== "/marketing") {
+      var stalePanel = document.getElementById("erp-demo-present-panel");
+      if (stalePanel) stalePanel.remove();
+      var staleBtn = document.getElementById("erp-demo-present-tab");
+      if (staleBtn) staleBtn.remove();
+      document.querySelectorAll("[data-erp-hidden-by-present]").forEach(function (el) {
+        el.style.display = el.getAttribute("data-erp-prev-display") || "";
+        el.removeAttribute("data-erp-hidden-by-present");
+        el.removeAttribute("data-erp-prev-display");
+      });
+      return;
+    }
+
     var tabs = document.querySelector(".tabs");
     if (!tabs) return;
+    var host = tabs.parentElement || document.querySelector("main");
+    if (!host) return;
+
+    function restoreOtherTabsContent() {
+      host.querySelectorAll("[data-erp-hidden-by-present]").forEach(function (el) {
+        el.style.display = el.getAttribute("data-erp-prev-display") || "";
+        el.removeAttribute("data-erp-hidden-by-present");
+        el.removeAttribute("data-erp-prev-display");
+      });
+    }
+
+    function hideOtherTabsContent(panelEl) {
+      var sib = tabs.nextElementSibling;
+      while (sib) {
+        if (sib !== panelEl) {
+          if (!sib.hasAttribute("data-erp-hidden-by-present")) {
+            sib.setAttribute("data-erp-prev-display", sib.style.display || "");
+            sib.setAttribute("data-erp-hidden-by-present", "1");
+          }
+          sib.style.display = "none";
+        }
+        sib = sib.nextElementSibling;
+      }
+    }
+
     var btn = document.getElementById("erp-demo-present-tab");
+    var panel = document.getElementById("erp-demo-present-panel");
+
     if (!btn) {
       btn = document.createElement("button");
       btn.type = "button";
@@ -1303,25 +1364,15 @@
       btn.className = "tab";
       if (tabs.children.length >= 1) tabs.insertBefore(btn, tabs.children[1] || null);
       else tabs.appendChild(btn);
+    }
 
-      var panel = document.createElement("div");
+    if (!panel) {
+      panel = document.createElement("div");
       panel.id = "erp-demo-present-panel";
       panel.style.display = "none";
       panel.className = "card";
       panel.style.cssText += ";margin-top:1rem;padding:1rem";
-      var host = tabs.parentElement || document.querySelector("main");
-      host.appendChild(panel);
-
-      btn.addEventListener("click", function () {
-        Array.prototype.forEach.call(tabs.querySelectorAll(".tab"), function (t) {
-          t.classList.remove("tab-active");
-        });
-        btn.classList.add("tab-active");
-        host.querySelectorAll("form.card").forEach(function (f) {
-          f.style.display = "none";
-        });
-        panel.style.display = "block";
-      });
+      tabs.insertAdjacentElement("afterend", panel);
 
       panel.addEventListener("click", function (ev) {
         if (!ev.target.matches("[data-present-run]")) return;
@@ -1354,9 +1405,60 @@
       });
     }
 
+    // Bind delegated click handler on top-level tabs so switching to ANY other tab
+    // cleanly closes Present-campaign, removes its active highlight, and restores tab content.
+    if (!tabs.__erpPresentDelegated) {
+      tabs.__erpPresentDelegated = true;
+      tabs.addEventListener(
+        "click",
+        function (ev) {
+          var clicked = ev.target && ev.target.closest ? ev.target.closest(".tab") : null;
+          if (!clicked || !tabs.contains(clicked)) return;
+          var p = document.getElementById("erp-demo-present-panel");
+          var pb = document.getElementById("erp-demo-present-tab");
+          if (!p || !pb) return;
+
+          if (clicked === pb) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            Array.prototype.forEach.call(tabs.querySelectorAll(":scope > .tab"), function (t) {
+              t.classList.remove("tab-active");
+            });
+            pb.classList.add("tab-active");
+            hideOtherTabsContent(p);
+            p.style.display = "block";
+          } else {
+            pb.classList.remove("tab-active");
+            p.style.display = "none";
+            restoreOtherTabsContent();
+            // If user returned to the same React tab that was active before clicking Present-campaign,
+            // React state didn't change so restore its active class explicitly.
+            setTimeout(function () {
+              if (!pb.classList.contains("tab-active")) {
+                var anyActive = Array.prototype.some.call(
+                  tabs.querySelectorAll(":scope > .tab"),
+                  function (t) {
+                    return t !== pb && t.classList.contains("tab-active");
+                  }
+                );
+                if (!anyActive && clicked && tabs.contains(clicked)) {
+                  clicked.classList.add("tab-active");
+                }
+              }
+            }, 0);
+          }
+        },
+        true
+      );
+    }
+
+    // Keep state consistent across MutationObserver re-renders.
+    if (panel.style.display !== "none" && btn.classList.contains("tab-active")) {
+      hideOtherTabsContent(panel);
+    }
+
     btn.textContent = tPair("Present-campaign", "Present-campaign");
-    var panel = document.getElementById("erp-demo-present-panel");
-    if (panel && !panel.querySelector("[data-present-run]")) {
+    if (!panel.querySelector("[data-present-run]")) {
       panel.innerHTML =
         "<h3 data-present-h3 style='margin-top:0'></h3>" +
         "<p data-present-desc style='color:rgba(10,10,10,.62);font-size:0.85rem'></p>" +
@@ -1366,20 +1468,18 @@
         "<div style='margin-top:0.75rem'><button type='button' class='btn btn-primary' data-present-run></button></div>" +
         "<pre data-present-out style='white-space:pre-wrap;font-family:inherit;margin-top:1rem'></pre>";
     }
-    if (panel) {
-      var h3 = panel.querySelector("[data-present-h3]") || panel.querySelector("h3");
-      var desc = panel.querySelector("[data-present-desc]");
-      var lblCh = panel.querySelector("[data-present-lbl-ch]");
-      var lblNote = panel.querySelector("[data-present-lbl-note]");
-      var noteTa = panel.querySelector("[data-present-note]");
-      var runBtn = panel.querySelector("[data-present-run]");
-      if (h3) h3.textContent = tPair("Present-campaign (สถานะแคมเปญสด)", "Present-campaign (live pulse)");
-      if (desc) desc.textContent = tPair("ม็อคติดตามแคมเปญขณะกำลังรัน", "Mock live monitoring while a campaign is running.");
-      if (lblCh) lblCh.textContent = tPair("ช่องทาง", "Focus channel");
-      if (lblNote) lblNote.textContent = tPair("หมายเหตุ", "Note");
-      if (noteTa) noteTa.placeholder = tPair("สัปดาห์นี้ควรจับตาอะไร?", "What should we watch this week?");
-      if (runBtn) runBtn.textContent = tPair("รัน Present pulse", "Run present pulse");
-    }
+    var h3 = panel.querySelector("[data-present-h3]") || panel.querySelector("h3");
+    var desc = panel.querySelector("[data-present-desc]");
+    var lblCh = panel.querySelector("[data-present-lbl-ch]");
+    var lblNote = panel.querySelector("[data-present-lbl-note]");
+    var noteTa = panel.querySelector("[data-present-note]");
+    var runBtn = panel.querySelector("[data-present-run]");
+    if (h3) h3.textContent = tPair("Present-campaign (สถานะแคมเปญสด)", "Present-campaign (live pulse)");
+    if (desc) desc.textContent = tPair("ม็อคติดตามแคมเปญขณะกำลังรัน", "Mock live monitoring while a campaign is running.");
+    if (lblCh) lblCh.textContent = tPair("ช่องทาง", "Focus channel");
+    if (lblNote) lblNote.textContent = tPair("หมายเหตุ", "Note");
+    if (noteTa) noteTa.placeholder = tPair("สัปดาห์นี้ควรจับตาอะไร?", "What should we watch this week?");
+    if (runBtn) runBtn.textContent = tPair("รัน Present pulse", "Run present pulse");
   }
 
   function isFinancePage() {
