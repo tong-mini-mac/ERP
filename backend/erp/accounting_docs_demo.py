@@ -70,10 +70,12 @@ def _normalize_templates(raw_list: list[dict[str, Any]]) -> list[dict[str, Any]]
 def _normalize_documents(raw_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in raw_list:
+        doc_no = row.get("doc_number") or row.get("number") or row.get("title") or row["id"]
         out.append(
             {
                 "id": row["id"],
-                "title": row.get("title") or row.get("number") or row["id"],
+                "doc_number": doc_no,
+                "title": doc_no,
                 "status": row.get("status") or "draft",
                 "doc_type": row.get("doc_type") or row.get("type") or "invoice",
                 "template_id": row.get("template_id"),
@@ -158,9 +160,24 @@ def create_template(body: dict[str, Any]) -> dict[str, Any]:
 
 def list_documents(doc_type: str | None = None) -> dict[str, Any]:
     items = _ensure_documents()
+    # Self-heal legacy SQL snapshots that were saved before `doc_number` was added
+    for d in items:
+        if not d.get("doc_number"):
+            d["doc_number"] = d.get("number") or d.get("title") or d.get("id")
     if doc_type:
         items = [d for d in items if d.get("doc_type") == doc_type]
     return {"items": copy.deepcopy(items)}
+
+
+_DOC_PREFIX = {
+    "invoice": "INV",
+    "billing_note": "BN",
+    "receipt": "RC",
+    "credit_note": "CN",
+    "debit_note": "DN",
+    "delivery_note": "DO",
+    "po": "PO",
+}
 
 
 def issue_document(body: dict[str, Any]) -> dict[str, Any]:
@@ -168,11 +185,15 @@ def issue_document(body: dict[str, Any]) -> dict[str, Any]:
     company = (payload.get("company") or {}).get("name") or seed.COMPANY.get("legal_name")
     party = (payload.get("party_to") or {}).get("name") or "ลูกค้า Demo"
     totals = payload.get("totals") or {}
+    dtype = str(body.get("doc_type") or "invoice")
+    prefix = _DOC_PREFIX.get(dtype, "DOC")
+    doc_no = str(body.get("doc_number") or f"{prefix}-2026-{uuid.uuid4().hex[:6].upper()}")
     doc = {
         "id": f"doc-{uuid.uuid4().hex[:8]}",
-        "title": f"DOC-{uuid.uuid4().hex[:6].upper()}",
+        "doc_number": doc_no,
+        "title": doc_no,
         "status": "issued",
-        "doc_type": body.get("doc_type") or "invoice",
+        "doc_type": dtype,
         "template_id": body.get("template_id"),
         "company_name": company,
         "customer_name": party,
@@ -185,10 +206,63 @@ def issue_document(body: dict[str, Any]) -> dict[str, Any]:
     return copy.deepcopy(doc)
 
 
+def render_document_html(
+    doc: dict[str, Any],
+    lang: str = "th",
+    printable: bool = False,
+) -> str:
+    """Render an issued accounting document using its real doc_number, customer, and total."""
+    doc_type = doc.get("doc_type") or "invoice"
+    tpl_id = doc.get("template_id")
+    if not tpl_id:
+        matches = list_templates(doc_type)["items"] or list_templates()["items"]
+        tpl_id = matches[0]["id"]
+    is_en = str(lang or "th").lower().startswith("en")
+    ws = workspace_ctx.current_workspace()
+    company = (ws or {}).get("COMPANY") or seed.COMPANY
+    cc = (ws or {}).get("COUNTRY_CODE") or company.get("country_code") or "TH"
+    c_info = cr.get_country(cc)
+    tax_rate = float(c_info["accounting"]["tax_rate"])
+    doc_no = doc.get("doc_number") or doc.get("title") or doc.get("id") or ""
+
+    payload = copy.deepcopy(doc.get("payload") or {})
+    if not payload.get("company"):
+        payload["company"] = {"name": doc.get("company_name") or company.get("legal_name")}
+    if not payload.get("party_to") and doc.get("customer_name"):
+        payload["party_to"] = {"name": doc["customer_name"]}
+    payload.setdefault("doc_number", doc_no)
+    if doc.get("due_date"):
+        payload.setdefault("due_date", doc["due_date"])
+    if doc.get("status"):
+        payload.setdefault("status", doc["status"])
+
+    if not payload.get("lines") and doc.get("total") is not None:
+        grand = float(doc["total"])
+        tpl = get_template(tpl_id)
+        if tpl.get("show_vat") and tax_rate > 0:
+            subtotal = round(grand / (1.0 + tax_rate), 2)
+            tax = round(grand - subtotal, 2)
+        else:
+            subtotal = round(grand, 2)
+            tax = 0.0
+        desc = (
+            f"Goods / Services per {doc_no}"
+            if is_en
+            else f"ค่าสินค้า/บริการ ตามเอกสารเลขที่ {doc_no}"
+        )
+        payload["lines"] = [
+            {"description": desc, "qty": 1, "unit_price": subtotal, "amount": subtotal}
+        ]
+        payload["totals"] = {"subtotal": subtotal, "tax": tax, "grand_total": grand}
+
+    return render_preview_html(tpl_id, payload, lang=lang, printable=printable)
+
+
 def render_preview_html(
     template_id: str,
     payload: dict[str, Any] | None = None,
     lang: str = "th",
+    printable: bool = False,
 ) -> str:
     tpl = get_template(template_id)
     is_en = str(lang or "th").lower().startswith("en")
@@ -259,10 +333,38 @@ def render_preview_html(
     lbl_amt = "Amount" if is_en else "รวม"
     lbl_sub = "Subtotal" if is_en else "ยอดก่อนภาษี"
     lbl_grand = "Grand Total" if is_en else "รวมทั้งสิ้น"
+    lbl_no = "Document No." if is_en else "เลขที่เอกสาร"
+    lbl_due = "Due Date" if is_en else "ครบกำหนด"
+    lbl_status = "Status" if is_en else "สถานะ"
     html_lang = "en" if is_en else "th"
+    doc_no = payload.get("doc_number") or ""
+    due_date = payload.get("due_date") or ""
+    doc_status = payload.get("status") or ""
+    meta_bits = []
+    if doc_no:
+        meta_bits.append(f"<strong>{lbl_no}:</strong> {doc_no}")
+    if due_date:
+        meta_bits.append(f"<strong>{lbl_due}:</strong> {due_date}")
+    if doc_status:
+        meta_bits.append(f"<strong>{lbl_status}:</strong> {doc_status.upper()}")
+    meta_line = (
+        f"<div style='margin-top:4px;font-size:13px'>{' · '.join(meta_bits)}</div>"
+        if meta_bits
+        else ""
+    )
+    print_bar = (
+        "<div class='no-print' style='margin-bottom:16px;padding:10px 14px;background:#f4f4f2;"
+        "border:1px solid #d4d4d0;display:flex;justify-content:space-between;align-items:center'>"
+        f"<span style='font-size:13px'>{('Ready to print / Save as PDF' if is_en else 'พร้อมพิมพ์ หรือบันทึกเป็น PDF')}</span>"
+        f"<button onclick='window.print()' style='background:#0a0a0a;color:#fff;border:0;padding:6px 14px;cursor:pointer;font-size:13px'>"
+        f"{('Print / Save PDF' if is_en else 'พิมพ์ / บันทึก PDF')}</button></div>"
+        if printable
+        else ""
+    )
+    page_title = f"{doc_no} — {tpl_title}" if doc_no else tpl_title
     return f"""<!doctype html>
 <html lang="{html_lang}"><head><meta charset="utf-8"/>
-<title>{tpl_title}</title>
+<title>{page_title}</title>
 <style>
 body{{font-family:Sarabun,Segoe UI,sans-serif;color:#111;margin:24px}}
 .hdr{{border-bottom:3px solid {color};padding-bottom:12px;margin-bottom:16px}}
@@ -272,10 +374,13 @@ th,td{{border:1px solid #ddd;padding:8px;font-size:13px}}
 th{{background:{color};color:#fff;text-align:left}}
 .tot{{margin-top:12px;text-align:right}}
 .foot{{margin-top:28px;color:#666;font-size:12px;border-top:1px dashed #ccc;padding-top:8px}}
+@media print{{.no-print{{display:none !important}}}}
 </style></head><body>
+{print_bar}
 <div class="hdr">{logo}
 <h1>{tpl_title}</h1>
 <div>{lbl_type}: {tpl['doc_type']} · {c_info['code']} ({acct_cfg['standard']}) · v{tpl['version']}</div>
+{meta_line}
 </div>
 <p><strong>{lbl_from}:</strong> {company_name}<br/>
 Tax ID: {company.get('tax_id') or '-'}<br/>

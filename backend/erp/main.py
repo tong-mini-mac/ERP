@@ -2450,9 +2450,8 @@ def accounting_doc_html(
     doc = next((d for d in docs if d["id"] == doc_id), None)
     if not doc:
         raise HTTPException(status_code=404, detail="document_not_found")
-    tpl_id = doc.get("template_id") or ac_docs.list_templates(doc.get("doc_type"))["items"][0]["id"]
     lang = (request.headers.get("x-erp-lang") or "th").lower()
-    html = ac_docs.render_preview_html(tpl_id, doc.get("payload"), lang=lang)
+    html = ac_docs.render_document_html(doc, lang=lang, printable=False)
     return HTMLResponse(content=html)
 
 
@@ -2460,8 +2459,13 @@ def accounting_doc_html(
 def accounting_doc_pdf(
     doc_id: str, request: Request, _: dict[str, Any] = Depends(current_user)
 ) -> HTMLResponse:
-    # Demo: return printable HTML (browser can Save as PDF).
-    return accounting_doc_html(doc_id, request, _)
+    docs = ac_docs.list_documents()["items"]
+    doc = next((d for d in docs if d["id"] == doc_id), None)
+    if not doc:
+        raise HTTPException(status_code=404, detail="document_not_found")
+    lang = (request.headers.get("x-erp-lang") or "th").lower()
+    html = ac_docs.render_document_html(doc, lang=lang, printable=True)
+    return HTMLResponse(content=html)
 
 
 @app.get("/api/finance/invoices")
