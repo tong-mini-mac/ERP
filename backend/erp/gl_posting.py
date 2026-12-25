@@ -5,6 +5,7 @@ In-memory only (ERP-Demo sandbox). Idempotent via source + source_id.
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from typing import Any
 
@@ -61,8 +62,13 @@ def create_manual_journal(
         code = str(raw.get("account") or raw.get("code") or "").strip()
         if not code:
             raise ValueError("account_required")
-        debit = float(raw.get("debit") or 0)
-        credit = float(raw.get("credit") or 0)
+        try:
+            debit = float(raw.get("debit") or 0)
+            credit = float(raw.get("credit") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("amount_must_be_a_number") from exc
+        if not math.isfinite(debit) or not math.isfinite(credit):
+            raise ValueError("amount_must_be_finite")
         if debit < 0 or credit < 0:
             raise ValueError("amounts_must_be_non_negative")
         if debit > 0 and credit > 0:
@@ -113,14 +119,23 @@ def post_invoice_issue(
     if existing:
         return existing
 
-    subtotal = float(invoice.get("subtotal") or 0)
+    try:
+        subtotal = float(invoice.get("subtotal") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("subtotal_must_be_a_number") from exc
+    if not math.isfinite(subtotal) or subtotal < 0:
+        raise ValueError("subtotal_must_be_non_negative")
     tax_rate = float(invoice.get("tax_rate") if invoice.get("tax_rate") is not None else 0.07)
+    if not math.isfinite(tax_rate) or tax_rate < 0:
+        raise ValueError("tax_rate_must_be_non_negative")
     tax_name = str(invoice.get("tax_name") or "VAT")
-    vat = float(invoice.get("vat") if invoice.get("vat") is not None else round(subtotal * tax_rate, 2))
-    total = float(invoice.get("total") or round(subtotal + vat, 2))
-    # Prefer balancing lines: AR = revenue + tax
-    if abs(total - (subtotal + vat)) > 0.02:
-        total = round(subtotal + vat, 2)
+    vat = round(subtotal * tax_rate, 2)
+    total = round(subtotal + vat, 2)
+    invoice["subtotal"] = round(subtotal, 2)
+    invoice["vat"] = vat
+    invoice["tax_rate"] = tax_rate
+    invoice["tax_name"] = tax_name
+    invoice["total"] = total
 
     day = posted_date or invoice.get("issue_date") or date.today().isoformat()
     number = invoice.get("number") or inv_id
@@ -152,15 +167,22 @@ def post_invoice_payment(
 ) -> dict[str, Any]:
     """Dr Cash / Cr AR. No-op if already posted for this invoice payment."""
     inv_id = str(invoice.get("id") or "")
-    existing = find_by_source(entries, "invoice_payment", inv_id)
+    rcpt_no = (receipt or {}).get("number") or ""
+    source_id = str((receipt or {}).get("id") or inv_id)
+    existing = find_by_source(entries, "invoice_payment", source_id)
+    if existing is None and source_id == inv_id:
+        existing = find_by_source(entries, "invoice_payment", inv_id)
     if existing:
         return existing
-
-    total = float(
-        (receipt or {}).get("amount")
-        or invoice.get("total")
-        or 0
-    )
+    try:
+        total = float((receipt or {}).get("amount") or invoice.get("total") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("payment_amount_must_be_a_number") from exc
+    if not math.isfinite(total) or total <= 0:
+        raise ValueError("payment_amount_must_be_positive")
+    invoice_total = float(invoice.get("total") or 0)
+    if total > invoice_total + 0.02:
+        raise ValueError("payment_amount_exceeds_invoice_total")
     day = (
         paid_date
         or (receipt or {}).get("paid_date")
@@ -168,14 +190,13 @@ def post_invoice_payment(
         or date.today().isoformat()
     )
     number = invoice.get("number") or inv_id
-    rcpt_no = (receipt or {}).get("number") or ""
     memo = f"Payment {rcpt_no} for {number}".strip() if rcpt_no else f"Payment for {number}"
     entry = {
         "id": _next_id(entries),
         "date": day,
         "memo": memo,
         "source": "invoice_payment",
-        "source_id": inv_id,
+        "source_id": source_id,
         "ref": rcpt_no or number,
         "lines": [
             {"account": ACCT_CASH, "debit": total, "credit": 0, "name": "Cash"},
@@ -345,3 +366,93 @@ def general_ledger(
             }
         )
     return {"accounts": accounts, "entry_count": len(entries)}
+
+
+def reconcile_invoice_postings(
+    entries: list[dict[str, Any]],
+    invoices: list[dict[str, Any]],
+    receipts: list[dict[str, Any]],
+) -> None:
+    """Keep invoice, receipt, and GL values consistent after country/currency changes."""
+    invoice_by_id = {str(inv.get("id") or ""): inv for inv in invoices}
+
+    for inv in invoices:
+        inv_id = str(inv.get("id") or "")
+        try:
+            total = float(inv.get("total") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invoice_total_must_be_a_number") from exc
+        if not math.isfinite(total) or total < 0:
+            raise ValueError("invoice_total_must_be_non_negative")
+
+        inv_receipts = [r for r in receipts if r.get("invoice_id") == inv_id]
+        if inv.get("status") == "paid" and not inv_receipts:
+            r_n = len(receipts) + 1
+            rcpt_id = f"rcpt-{r_n:02d}"
+            while any(r.get("id") == rcpt_id for r in receipts):
+                r_n += 1
+                rcpt_id = f"rcpt-{r_n:02d}"
+            inv_receipts = [{
+                "id": rcpt_id,
+                "number": f"RC-{inv_id.upper()}",
+                "invoice_id": inv_id,
+                "amount": round(total, 2),
+                "currency": inv.get("currency") or "THB",
+                "paid_date": inv.get("issue_date") or date.today().isoformat(),
+            }]
+            receipts.append(inv_receipts[0])
+
+        if inv.get("status") == "paid" and len(inv_receipts) == 1:
+            inv_receipts[0]["amount"] = round(total, 2)
+
+        paid_amount = round(
+            sum(float(r.get("amount") or 0) for r in inv_receipts),
+            2,
+        )
+        inv["paid_amount"] = paid_amount
+        inv["remaining_amount"] = round(max(total - paid_amount, 0), 2)
+        if paid_amount >= total - 0.02 and total > 0:
+            inv["status"] = "paid"
+        elif paid_amount > 0:
+            inv["status"] = "partial_paid"
+
+        for receipt in inv_receipts:
+            receipt["currency"] = inv.get("currency") or "THB"
+
+    for entry in entries:
+        source = entry.get("source")
+        source_id = str(entry.get("source_id") or "")
+        inv = invoice_by_id.get(source_id)
+        if source == "invoice_issue" and inv:
+            try:
+                subtotal = float(inv.get("subtotal") or 0)
+                tax_rate = float(inv.get("tax_rate") or 0)
+                total = float(inv.get("total") or 0)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("invoice_values_must_be_numbers") from exc
+            vat = round(subtotal * tax_rate, 2)
+            entry["date"] = inv.get("issue_date") or entry.get("date")
+            entry["ref"] = inv.get("number") or source_id
+            entry["memo"] = f"Issue invoice {entry['ref']}"
+            entry["lines"] = [
+                {"account": ACCT_AR, "debit": total, "credit": 0, "name": "Accounts receivable"},
+                {"account": ACCT_REVENUE, "debit": 0, "credit": subtotal, "name": "Sales revenue"},
+                {"account": ACCT_VAT, "debit": 0, "credit": vat, "name": f"{inv.get('tax_name') or 'VAT'} payable"},
+            ]
+        elif source == "invoice_payment" and inv:
+            receipt = next((r for r in receipts if r.get("id") == source_id), None)
+            if receipt is None:
+                amount = float(inv.get("paid_amount") or inv.get("total") or 0)
+            else:
+                amount = float(receipt.get("amount") or 0)
+            entry["date"] = (
+                (receipt or {}).get("paid_date")
+                or inv.get("issue_date")
+                or entry.get("date")
+            )
+            entry["ref"] = (receipt or {}).get("number") or inv.get("number") or source_id
+            entry["memo"] = f"Payment {entry['ref']} for {inv.get('number') or source_id}"
+            entry["lines"] = [
+                {"account": ACCT_CASH, "debit": round(amount, 2), "credit": 0, "name": "Cash"},
+                {"account": ACCT_AR, "debit": 0, "credit": round(amount, 2), "name": "Accounts receivable"},
+            ]

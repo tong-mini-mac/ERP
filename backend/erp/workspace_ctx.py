@@ -342,6 +342,14 @@ def apply_country_and_profile(
         inv["total"] = round(sub + tax_amt, 2)
         inv["currency"] = currency
 
+    # Reconcile receipts and existing journal entries after currency/tax changes.
+    from erp.gl_posting import reconcile_invoice_postings
+    reconcile_invoice_postings(
+        ws.get("GL_ENTRIES") or [],
+        ws.get("INVOICES") or [],
+        ws.get("RECEIPTS") or [],
+    )
+
     if isinstance(ws.get("BALANCE_SHEET"), dict):
         ws["BALANCE_SHEET"]["currency"] = currency
 

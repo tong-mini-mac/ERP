@@ -39,6 +39,8 @@ def build_finance(customers: list[dict]) -> dict[str, Any]:
                 "vat": round(amount * 0.07, 2),
                 "total": round(amount * 1.07, 2),
                 "currency": "THB",
+                "paid_amount": round(amount * 1.07, 2) if status == "paid" else 0.0,
+                "remaining_amount": 0.0 if status == "paid" else round(amount * 1.07, 2),
                 "days_overdue": max(0, (today - due).days) if status == "overdue" else 0,
             }
         )
@@ -60,8 +62,6 @@ def build_finance(customers: list[dict]) -> dict[str, Any]:
     for i, inv in enumerate(invoices):
         if inv["status"] != "paid":
             continue
-        if len(receipts) >= 18:
-            break
         receipts.append(
             {
                 "id": f"rcpt-{len(receipts) + 1:02d}",

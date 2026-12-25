@@ -19,6 +19,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import time
 import urllib.error
@@ -2654,9 +2655,14 @@ async def finance_create_invoice(
     while any(i.get("id") == inv_id for i in seed.INVOICES):
         n += 1
         inv_id = f"inv-{n:03d}"
-    subtotal = float(body.get("subtotal") or body.get("amount") or 0)
-    vat = float(body.get("vat") if body.get("vat") is not None else round(subtotal * tax_rate, 2))
-    total = float(body.get("total") if body.get("total") is not None else round(subtotal + vat, 2))
+    try:
+        subtotal = float(body.get("subtotal") or body.get("amount") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="subtotal_must_be_a_number") from exc
+    if subtotal < 0 or not math.isfinite(subtotal):
+        raise HTTPException(status_code=400, detail="subtotal_must_be_non_negative")
+    vat = round(subtotal * tax_rate, 2)
+    total = round(subtotal + vat, 2)
     today = body.get("issue_date") or date.today().isoformat()
     customer_name = body.get("customer_name") or "Walk-in customer"
     invoice = {
@@ -2705,7 +2711,18 @@ async def finance_pay_invoice(
     issue_je = gl_posting.post_invoice_issue(seed.GL_ENTRIES, invoice)
 
     if invoice.get("status") == "paid" and invoice.get("gl_payment_id"):
-        pay_je = gl_posting.find_by_source(seed.GL_ENTRIES, "invoice_payment", invoice_id)
+        pay_je = next(
+            (
+                e
+                for e in seed.GL_ENTRIES
+                if e.get("id") == invoice.get("gl_payment_id")
+                or (
+                    e.get("source") == "invoice_payment"
+                    and e.get("source_id") == invoice_id
+                )
+            ),
+            None,
+        )
         return {
             "ok": True,
             "invoice": invoice,
@@ -2715,6 +2732,24 @@ async def finance_pay_invoice(
         }
 
     paid_date = body.get("paid_date") or date.today().isoformat()
+    try:
+        amount = float(body.get("amount") or invoice.get("total") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="payment_amount_must_be_a_number") from exc
+    if not math.isfinite(amount) or amount <= 0:
+        raise HTTPException(status_code=400, detail="payment_amount_must_be_positive")
+    invoice_total = float(invoice.get("total") or 0)
+    paid_before = round(
+        sum(
+            float(r.get("amount") or 0)
+            for r in getattr(seed, "RECEIPTS", [])
+            if r.get("invoice_id") == invoice_id
+        ),
+        2,
+    )
+    remaining = round(invoice_total - paid_before, 2)
+    if amount > remaining + 0.02:
+        raise HTTPException(status_code=400, detail="payment_amount_exceeds_remaining")
     r_n = len(seed.RECEIPTS) + 1
     rcpt_id = f"rcpt-{r_n:02d}"
     while any(r.get("id") == rcpt_id for r in seed.RECEIPTS):
@@ -2724,13 +2759,16 @@ async def finance_pay_invoice(
         "id": rcpt_id,
         "number": f"RC-2026-{r_n:03d}",
         "invoice_id": invoice_id,
-        "amount": float(body.get("amount") or invoice.get("total") or 0),
-        "currency": "THB",
+        "amount": round(amount, 2),
+        "currency": invoice.get("currency") or "THB",
         "paid_date": paid_date,
     }
     seed.RECEIPTS.append(receipt)
-    invoice["status"] = "paid"
-    invoice["days_overdue"] = 0
+    paid_after = round(paid_before + amount, 2)
+    invoice["status"] = "paid" if paid_after >= invoice_total - 0.02 else "partial_paid"
+    invoice["paid_amount"] = paid_after
+    invoice["remaining_amount"] = round(max(invoice_total - paid_after, 0), 2)
+    invoice["days_overdue"] = 0 if paid_after >= invoice_total - 0.02 else int(invoice.get("days_overdue") or 0)
     pay_je = gl_posting.post_invoice_payment(
         seed.GL_ENTRIES, invoice, receipt=receipt, paid_date=paid_date
     )
